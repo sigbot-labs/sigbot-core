@@ -364,21 +364,26 @@ function WorkflowEditor({
         })),
         connections: edges,
       };
-      const result = await Api.entity<{ id: string }>("workflows", env, {
-        name: name.trim(),
-        properties: { ...workflow?.properties, mode },
-        dag_config: {
-          nodes: graph.nodes,
-          connections: graph.connections.map(
-            ({ id, source, target, kind }) => ({
-              id,
-              source,
-              target,
-              kind,
-            }),
-          ),
+      const result = await Api.entity<{ id: string }>(
+        "workflows",
+        env,
+        {
+          name: name.trim(),
+          properties: { ...workflow?.properties, mode },
+          dag_config: {
+            nodes: graph.nodes,
+            connections: graph.connections.map(
+              ({ id, source, target, kind }) => ({
+                id,
+                source,
+                target,
+                kind,
+              }),
+            ),
+          },
         },
-      }, id);
+        id,
+      );
       setId(result.id);
       setDirty(false);
       setFeedback("Workflow 已保存");
@@ -396,7 +401,10 @@ function WorkflowEditor({
     setBusy(true);
     setError(null);
     try {
-      await Api.save(`/api/v1/workflows/${id}/${action}`, {});
+      await Api.save(
+        `/api/v1/workflows/${id}/${action}?env=${encodeURIComponent(env)}`,
+        {},
+      );
       setStatus(action === "start" ? "PENDING" : "STOPPING");
       setFeedback(
         action === "start"

@@ -133,7 +133,7 @@ impl WorkflowHandler {
         // Actor audit fields are not search predicates.
         workflow.base.created_by = None;
         workflow.base.updated_by = None;
-        let repository = self.state.workflow_repo.lock().await;
+        let repository = self.state.workflow_repository().await?;
         let (mut page, mut workflows) = repository.get(&self.state.config).select(workflow, page).await?;
         if let Some(identity) = &self.identity {
             workflows.retain(|workflow| {
@@ -158,7 +158,7 @@ impl WorkflowHandler {
                 workflow.base.id,
             )?;
         }
-        let repository = self.state.workflow_repo.lock().await;
+        let repository = self.state.workflow_repository().await?;
         repository.get(&self.state.config).update(workflow).await
     }
 }
@@ -257,7 +257,7 @@ impl IWorkflowHandler for WorkflowHandler {
         } else {
             let mut workflow = self.scoped(param.to_entity())?;
             workflow.status = Some(JobStatus::STOPPED);
-            let repository = self.state.workflow_repo.lock().await;
+            let repository = self.state.workflow_repository().await?;
             repository.get(&self.state.config).upsert(workflow).await
         }
     }

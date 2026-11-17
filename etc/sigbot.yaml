@@ -163,6 +163,13 @@ llm:
 services:
   platform:
     api:
+      grpc:
+        enabled: true
+        namespace: sigbot-system
+        bind_address: 127.0.0.1:9092
+        endpoint: http://127.0.0.1:9092
+        token_secret: runtime_api_token
+        timeout_seconds: 10
       http:
         upload_temp_dir: /tmp/sigbot/knowledge_upload
       a2a:
@@ -175,11 +182,17 @@ services:
       # e.g: export SIGBOT__SERVICES__PLATFORM__CONTROLLER__CRON="0 * * * * *"
       cron: "0 * * * * *"
       channel_size: 200
+      workers:
+        enabled: false
+        namespace_prefix: sigbot-t
       images:
         sigbot: "sigbot:latest"
       middleware:
+        postgres:
+          image: "registry-1.docker.io/bitnami/postgresql:latest"
+          resources: { cpu_millis: 1000, memory_mb: 2048, storage_gb: 20 }
         redis:
-          image: "docker.io/bitnami/redis-cluster:8.10"
+          image: "docker.io/library/redis:8-alpine"
           resources: { cpu_millis: 500, memory_mb: 512, storage_gb: 8 }
         pgvector:
           image: "docker.io/pgvector/pgvector:pg18"
@@ -219,7 +232,18 @@ services:
         coin_market_ws_mainnet_endpoint: wss://ws-dapi.binance.com/ws-dapi/v1
     datafeed: {}
     evaluator: {}
-    strategy: {}
+    strategy:
+      run_mode: V2
+      policy:
+        network:
+          # Pod egress, enforced by a NetworkPolicy-capable CNI. Runtime DNS,
+          # tenant middleware and the configured platform API remain available.
+          # Additional service egress: none | allowlist | denylist.
+          # CIDRs only (IPv4/IPv6); DNS names/URLs/host:port are rejected.
+          # These operator settings never grant Python code network/IO access.
+          mode: none
+          allowed: []
+          denied: []
     order: {}
     wallet: {}
     exporter: {}

@@ -7,22 +7,25 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 env:
   CARGO_BUILD_JOBS: 2
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_INCREMENTAL: 0
-  IN_CN_GFW: 'false'
+  IN_CN_GFW: "false"
   IMAGE_SOURCE: global
 jobs:
   verify:
     name: Build and test all modules
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: write
+    runs-on: ${{ vars.SIGBOT_CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 240
+    env:
+      # Native PyO3 tests use Ubuntu's Python 3.12 ABI.
+      PYTHON: /usr/bin/python3.12
+      PYO3_PYTHON: /usr/bin/python3.12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,32 +33,26 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - uses: azure/setup-helm@v4
         with:
           version: v3.17.0
       - uses: Swatinem/rust-cache@v2
-      - name: Install native build dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config cmake libssl-dev libcurl4-openssl-dev python3-dev
+      - name: Install build and E2E dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config cmake protobuf-compiler libssl-dev libcurl4-openssl-dev python3-dev python3-venv python3-yaml podman
+          "$PYTHON" -m pip install --user --break-system-packages -r src/component/strategy/runner/requirements.txt
+          docker compose version
+      - name: Name the PR test artifacts
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "VERSION=dirty-${HEAD_SHA:0:8}" >> "$GITHUB_ENV"
       - name: Build every module
         id: build
         run: make build
-      - name: Report build result
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SIGBOT_PR_NUMBER: ${{ github.event.pull_request.number }}
-          SIGBOT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SIGBOT_COMMENT_PHASE: build
-          SIGBOT_RESULTS: ${{ toJSON(steps) }}
-          SIGBOT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: node .github/scripts/upsert-pr-status-comment.mjs
       - name: Check format and lint
         id: quality
         run: make fmt lint
@@ -64,7 +61,42 @@ jobs:
       - name: Run all module unit tests and real UI screenshots
         id: test
         run: make test
-      - name: Upload test evidence
+      - name: Prepare coordinated product and integration-test binaries
+        id: e2e-build
+        run: |
+          make build-rust CARGO_ARGS=--all-targets
+          make build-image
+          make case-images
+      - name: Run the Marketpulse Docker E2E matrix
+        id: e2e-docker
+        run: make e2e-docker E2E_ARGS='--reuse-build --cleanup-after-run'
+      - name: Prepare Kubernetes
+        id: k3s
+        if: ${{ !cancelled() && steps.e2e-build.outcome == 'success' }}
+        run: |
+          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644
+          kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml wait --for=condition=Ready node --all --timeout=180s
+      - name: Run the Marketpulse Kubernetes E2E matrix
+        id: e2e-kubernetes
+        if: ${{ !cancelled() && steps.k3s.outcome == 'success' }}
+        run: make e2e-k8s E2E_ARGS='--reuse-build --cleanup-after-run'
+      - name: Clean up case-owned resources
+        if: ${{ always() && steps.e2e-build.outcome == 'success' }}
+        env:
+          K3S_RESULT: ${{ steps.k3s.outcome }}
+        run: |
+          case_root=use-cases/marketpulse-autonomy-quantification
+          case_python="$case_root/.venv/bin/python"
+          if [[ -x "$case_python" && -f "$case_root/.runtime/fixture.env" ]]; then
+            cleanup_status=0
+            if [[ "$K3S_RESULT" == success ]]; then
+              "$case_python" "$case_root/runner.py" --deployer kubernetes --reuse-environment --reuse-build --cleanup-workers || cleanup_status=1
+              "$case_python" "$case_root/runner.py" --deployer kubernetes --reuse-environment --reuse-build --cleanup || cleanup_status=1
+            fi
+            "$case_python" "$case_root/runner.py" --deployer docker --reuse-environment --reuse-build --cleanup || cleanup_status=1
+            exit "$cleanup_status"
+          fi
+      - name: Upload test and E2E evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -72,72 +104,15 @@ jobs:
           path: |
             web/test-results/
             web/playwright-report/
+            use-cases/marketpulse-autonomy-quantification/reports/**/summary.md
+            use-cases/marketpulse-autonomy-quantification/reports/**/results.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/round-*.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/*.log
+            use-cases/marketpulse-autonomy-quantification/reports/**/*.png
           if-no-files-found: ignore
-      - name: Report test result
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SIGBOT_PR_NUMBER: ${{ github.event.pull_request.number }}
-          SIGBOT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SIGBOT_COMMENT_PHASE: test
-          SIGBOT_RESULTS: ${{ toJSON(steps) }}
-          SIGBOT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: node .github/scripts/upsert-pr-status-comment.mjs
-  dirty-images:
-    name: Build PR dirty images
-    needs: verify
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    permissions:
-      contents: read
-      actions: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - name: Derive dirty tag
-        id: tag
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          echo "value=dirty-${HEAD_SHA:0:8}" >> "$GITHUB_OUTPUT"
-          echo "epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@v3
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Build dirty runtime image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/docker/Dockerfile
-          build-args: |
-            RUST_BUILDER_IMAGE=docker.io/library/rust:1.99.1-slim
-            BUILD_COMMIT_ID=${{ github.event.pull_request.head.sha }}
-            BUILD_TAG=${{ steps.tag.outputs.value }}
-            SOURCE_DATE_EPOCH=${{ steps.tag.outputs.epoch }}
-          push: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-          tags: ghcr.io/${{ github.repository_owner }}/sigbot:${{ steps.tag.outputs.value }}
-          cache-from: type=gha,scope=sigbot-runtime-amd64
-          cache-to: type=gha,mode=max,scope=sigbot-runtime-amd64,ignore-error=true
-      - name: Build dirty web image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: web/deploy/Dockerfile
-          push: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-          tags: ghcr.io/${{ github.repository_owner }}/sigbot-web:${{ steps.tag.outputs.value }}
-          cache-from: type=gha,scope=sigbot-web-amd64
-          cache-to: type=gha,mode=max,scope=sigbot-web-amd64,ignore-error=true
   report:
     name: Report all PR stages
-    needs: [verify, dirty-images]
+    needs: verify
     if: always()
     runs-on: ubuntu-24.04
     permissions:

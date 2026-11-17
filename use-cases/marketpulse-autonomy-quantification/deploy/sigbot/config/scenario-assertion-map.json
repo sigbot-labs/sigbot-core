@@ -1,0 +1,247 @@
+[
+  {
+    "scenario": "infrastructure",
+    "number": 0,
+    "checks": [
+      {
+        "name": "structure",
+        "implementation": "verifier.infra.structure_checks"
+      },
+      {
+        "name": "schemas",
+        "implementation": "verifier.infra.s00_infrastructure"
+      },
+      {
+        "name": "infra",
+        "implementation": "verifier.infra.s00_infrastructure"
+      },
+      {
+        "name": "deployment",
+        "implementation": "verifier.infra.s00_infrastructure"
+      }
+    ]
+  },
+  {
+    "scenario": "workflow-configuration",
+    "number": 10,
+    "checks": [
+      {
+        "name": "health",
+        "implementation": "verifier.workflow_configuration.s10_configuration"
+      },
+      {
+        "name": "api",
+        "implementation": "verifier.workflow_configuration.s10_configuration"
+      },
+      {
+        "name": "internal-api",
+        "implementation": "verifier.workflow_configuration.s10_configuration"
+      },
+      {
+        "name": "redis",
+        "implementation": "verifier.workflow_configuration.client_checks"
+      }
+    ]
+  },
+  {
+    "scenario": "workflow-start",
+    "number": 11,
+    "checks": [
+      {
+        "name": "kubernetes-prepare",
+        "implementation": "verifier.infra.kubernetes_checks"
+      },
+      {
+        "name": "controller",
+        "implementation": "verifier.workflow_configuration.s11_start"
+      },
+      {
+        "name": "runtime",
+        "implementation": "verifier.workflow_configuration.runtime_checks"
+      }
+    ]
+  },
+  {
+    "scenario": "market-data",
+    "number": 20,
+    "checks": [
+      {
+        "name": "boundaries",
+        "implementation": "verifier.market_data.boundaries_checks"
+      },
+      {
+        "name": "datafeed",
+        "implementation": "verifier.market_data.s20_ingestion"
+      },
+      {
+        "name": "policy",
+        "implementation": "verifier.market_data.s20_ingestion"
+      },
+      {
+        "name": "history",
+        "implementation": "verifier.market_data.history_checks"
+      }
+    ]
+  },
+  {
+    "scenario": "decision",
+    "number": 30,
+    "checks": [
+      {
+        "name": "pipeline",
+        "implementation": "verifier.execution_settlement.pipeline_checks"
+      },
+      {
+        "name": "strategy",
+        "implementation": "verifier.decision.s30_decision"
+      },
+      {
+        "name": "evaluator",
+        "implementation": "verifier.decision.s30_decision"
+      }
+    ]
+  },
+  {
+    "scenario": "execution-settlement",
+    "number": 40,
+    "checks": [
+      {
+        "name": "order",
+        "implementation": "verifier.execution_settlement.s40_settlement"
+      },
+      {
+        "name": "order-groups",
+        "implementation": "verifier.execution_settlement.s40_settlement"
+      },
+      {
+        "name": "backtest",
+        "implementation": "verifier.execution_settlement.s40_settlement"
+      },
+      {
+        "name": "wallet",
+        "implementation": "verifier.execution_settlement.s40_settlement"
+      },
+      {
+        "name": "database",
+        "implementation": "verifier.execution_settlement.integrity_checks"
+      }
+    ]
+  },
+  {
+    "scenario": "delivery-audit",
+    "number": 50,
+    "checks": [
+      {
+        "name": "exporter-contract",
+        "implementation": "verifier.delivery_audit.s50_delivery"
+      },
+      {
+        "name": "logger-contract",
+        "implementation": "verifier.delivery_audit.archive_checks"
+      },
+      {
+        "name": "logs",
+        "implementation": "verifier.delivery_audit.delivery_checks"
+      },
+      {
+        "name": "notifier",
+        "implementation": "verifier.delivery_audit.s50_delivery"
+      },
+      {
+        "name": "exporter",
+        "implementation": "verifier.delivery_audit.s50_delivery"
+      }
+    ]
+  },
+  {
+    "scenario": "recovery-replay",
+    "number": 60,
+    "checks": [
+      {
+        "name": "redis-recovery",
+        "implementation": "verifier.recovery_replay.s61_redis_cluster"
+      },
+      {
+        "name": "acl",
+        "implementation": "verifier.infra.acl_checks"
+      },
+      {
+        "name": "broker",
+        "implementation": "verifier.recovery_replay.s60_recovery"
+      },
+      {
+        "name": "recovery",
+        "implementation": "verifier.recovery_replay.recovery_checks"
+      },
+      {
+        "name": "groups",
+        "implementation": "verifier.recovery_replay.compensation_checks"
+      },
+      {
+        "name": "replay",
+        "implementation": "verifier.recovery_replay.replay_checks"
+      }
+    ]
+  },
+  {
+    "scenario": "redis-recovery",
+    "number": 61,
+    "optional": true,
+    "checks": [
+      {
+        "name": "redis-recovery",
+        "implementation": "verifier.recovery_replay.s61_redis_cluster"
+      }
+    ]
+  },
+  {
+    "scenario": "web",
+    "number": 70,
+    "checks": [
+      {
+        "name": "web",
+        "implementation": "verifier.web.s70_dashboard"
+      }
+    ]
+  },
+  {
+    "scenario": "web-full",
+    "number": 71,
+    "checks": [
+      {
+        "name": "web-full",
+        "implementation": "verifier.web.s71_authenticated_workflow"
+      }
+    ]
+  },
+  {
+    "scenario": "otel-metrics",
+    "number": 80,
+    "checks": [
+      {
+        "name": "otel-metrics",
+        "implementation": "verifier.otel.metrics_checks"
+      }
+    ]
+  },
+  {
+    "scenario": "otel-tracing",
+    "number": 81,
+    "checks": [
+      {
+        "name": "otel-tracing",
+        "implementation": "verifier.otel.tracing_checks"
+      }
+    ]
+  },
+  {
+    "scenario": "otel-logs",
+    "number": 82,
+    "checks": [
+      {
+        "name": "otel-logs",
+        "implementation": "verifier.otel.logs_checks"
+      }
+    ]
+  }
+]

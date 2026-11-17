@@ -49,6 +49,32 @@ pub struct WorkerServiceTarget {
 }
 
 impl WorkerPlan {
+    /// Workflow artifacts cannot select or weaken the operator's Pod policy.
+    pub fn bind_strategy(&mut self, strategy: Option<&sigbot_core::config::config::StrategyProperties>) -> Result<()> {
+        if self.module == "strategy" {
+            let policy = strategy.map(|value| value.policy.clone()).unwrap_or_default();
+            policy.network.validate()?;
+            self.configuration["services"]["component"]["strategy"]["policy"] = serde_json::to_value(policy)?;
+        }
+        Ok(())
+    }
+
+    pub fn bind_api(&mut self, api: &sigbot_core::config::config::InternalApiProperties) -> Result<()> {
+        api.validate()?;
+        ensure!(api.enabled, "internal API required");
+        for (key, value) in [
+            ("NAMESPACE", api.namespace.clone()),
+            ("ENDPOINT", api.endpoint.clone()),
+            ("TOKEN_SECRET", api.token_secret.clone()),
+            ("TIMEOUT_SECONDS", api.timeout_seconds.to_string()),
+            ("ENABLED", "true".into()),
+        ] {
+            self.environment
+                .insert(format!("SIGBOT__SERVICES__PLATFORM__API__GRPC__{key}"), value);
+        }
+        Ok(())
+    }
+
     pub fn from_snapshot(
         scope: &MessageScope,
         workflow_id: Uuid,
@@ -295,6 +321,14 @@ impl WorkerPlan {
             raw.clone()
         };
         Self::validate_credentials(&argument)?;
+        ensure!(
+            module != "strategy" || argument.get("worker_binary").is_none_or(Value::is_null),
+            "strategy execution is embedded; worker_binary is unsupported"
+        );
+        ensure!(
+            module != "strategy" || argument.get("policy").is_none_or(Value::is_null),
+            "strategy Pod policy is owned by services.component.strategy, not Workflow artifacts"
+        );
         ensure!(
             argument
                 .get("sys_environment")

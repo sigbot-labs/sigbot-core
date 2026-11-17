@@ -51,8 +51,8 @@ fn mcpfather_generates_from_sigbot_openapi() -> anyhow::Result<()> {
         .filter(|line| line.contains("Handler:") && line.contains("MCPTool()"))
         .count();
     anyhow::ensure!(
-        tool_count == 50,
-        "expected all 50 Sigbot CRUD operations, generated {tool_count}"
+        tool_count == 52,
+        "expected 50 CRUD and 2 Workflow lifecycle operations, generated {tool_count}"
     );
     Ok(())
 }

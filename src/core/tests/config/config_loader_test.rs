@@ -1,5 +1,21 @@
 use super::{AppConfigProperties, ConfigLoader, StorageProvider};
 use serde_json::json;
+
+#[test]
+fn internal_api_requires_bounded_configuration_and_secret_references() {
+    let mut api = super::InternalApiProperties::default();
+    assert!(api.enabled);
+    api.validate().unwrap();
+    api.timeout_seconds = 0;
+    assert!(api.validate().is_err());
+    api.timeout_seconds = 10;
+    api.endpoint = "http://user:password@api.internal:9092".into();
+    assert!(api.validate().is_err());
+    api.endpoint = "http://api.internal:9092".into();
+    api.token_secret = "plaintext-token!".into();
+    assert!(api.validate().is_err());
+    assert!(serde_json::from_value::<super::InternalApiProperties>(json!({"unexpected":true})).is_err());
+}
 #[test]
 fn only_canonical_snake_case_keys_are_accepted() {
     let tenant = "0192f7b2-5c00-7000-8000-000000000501";
@@ -90,6 +106,59 @@ fn shipped_configuration_accepts_nested_environment_overrides() {
     assert_eq!(typed.mgmt.port, 19490);
     assert!(!typed.mgmt.otel.enabled);
     assert_eq!(typed.storage.provider, StorageProvider::Postgres);
+    assert_eq!(typed.services.component.strategy.unwrap().run_mode, "V2");
+}
+
+#[test]
+fn embedded_strategy_rejects_obsolete_worker_executable_configuration() {
+    assert!(
+        serde_json::from_value::<super::StrategyProperties>(json!({"worker_binary":"/opt/sigbot/worker"})).is_err()
+    );
+    assert_eq!(super::StrategyProperties::default().run_mode, "V2");
+}
+
+#[test]
+fn strategy_network_environment_overrides_yaml_and_is_validated_at_startup() {
+    let environment = ConfigLoader::normalize_environment(json!({
+        "services":{"component":{"strategy":{"policy":{"network":{
+            "mode":"allowlist","allowed":"10.0.0.0/8, 2001:db8::/32", "denied":""
+        }}}}}
+    }))
+    .unwrap();
+    let source = config::Config::builder()
+        .add_source(config::File::from_str(
+            &serde_json::to_string(&AppConfigProperties::default()).unwrap(),
+            config::FileFormat::Json,
+        ))
+        .add_source(config::File::from_str(
+            "services:\n  component:\n    strategy:\n      policy:\n        network:\n          mode: none",
+            config::FileFormat::Yaml,
+        ))
+        .add_source(config::File::from_str(
+            &environment.to_string(),
+            config::FileFormat::Json,
+        ))
+        .build()
+        .unwrap();
+    let mut properties = ConfigLoader::deserialize(source).unwrap();
+    let network = &properties.services.component.strategy.as_ref().unwrap().policy.network;
+    assert_eq!(network.allowed, vec!["10.0.0.0/8", "2001:db8::/32"]);
+    super::AppConfig {
+        inner: properties.clone(),
+    }
+    .validate()
+    .unwrap();
+    properties
+        .services
+        .component
+        .strategy
+        .as_mut()
+        .unwrap()
+        .policy
+        .network
+        .allowed
+        .clear();
+    assert!(super::AppConfig { inner: properties }.validate().is_err());
 }
 
 #[test]
@@ -152,6 +221,34 @@ fn redis_nodes_environment_override_is_typed_without_parsing_other_strings() {
         normalized.pointer("/secrets/values/numeric_password").unwrap(),
         "123456"
     );
+}
+
+#[test]
+fn flattened_postgres_tls_environment_flags_are_typed_without_coercing_secrets() {
+    for enabled in [false, true] {
+        let normalized = ConfigLoader::normalize_environment(json!({
+            "storage":{"postgres":{"use_ssl":enabled.to_string()}},
+            "llm":{"vecdb":{"pg_vector":{"use_ssl":enabled.to_string()}}},
+            "secrets":{"values":{"flag_password":"false"}}
+        }))
+        .unwrap();
+        let source = config::Config::builder()
+            .add_source(config::File::from_str(
+                &serde_json::to_string(&AppConfigProperties::default()).unwrap(),
+                config::FileFormat::Json,
+            ))
+            .add_source(config::File::from_str(
+                &normalized.to_string(),
+                config::FileFormat::Json,
+            ))
+            .build()
+            .unwrap();
+        let properties = ConfigLoader::deserialize(source).unwrap();
+        assert_eq!(properties.storage.postgres.use_ssl, enabled);
+        assert_eq!(properties.llm.vecdb.pg_vector.use_ssl, enabled);
+        assert_eq!(normalized["secrets"]["values"]["flag_password"], "false");
+    }
+    assert!(ConfigLoader::normalize_environment(json!({"storage":{"postgres":{"use_ssl":"invalid"}}})).is_err());
 }
 
 #[test]

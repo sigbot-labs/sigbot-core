@@ -70,7 +70,7 @@ export interface Connection {
   mode: string;
   transport?: string;
   status: string;
-  configuration?: {endpoint?: string};
+  configuration?: { endpoint?: string };
   endpoint?: string;
   secret_ref?: string;
   updated_at?: string;
@@ -108,6 +108,7 @@ export interface MiddlewareDeployment {
   resources: { cpu_millis: number; memory_mb: number; storage_gb: number };
 }
 export interface TenantMiddleware {
+  postgres?: MiddlewareDeployment | null;
   redis?: MiddlewareDeployment | null;
   pgvector?: MiddlewareDeployment | null;
   timescaledb?: MiddlewareDeployment | null;

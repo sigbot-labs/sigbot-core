@@ -27,6 +27,12 @@ fn document_covers_current_scoped_api_and_security() {
         document["components"]["securitySchemes"]["authguard_bearer"]["scheme"],
         "bearer"
     );
+    for action in ["start", "stop"] {
+        let operation = &document["paths"][format!("/sigbot/api/v1/workflows/{{id}}/{action}")]["post"];
+        assert_eq!(operation["operationId"], format!("workflow_{action}"));
+        assert!(operation["responses"]["202"].is_object());
+        assert!(operation["requestBody"].is_null());
+    }
 }
 
 #[test]

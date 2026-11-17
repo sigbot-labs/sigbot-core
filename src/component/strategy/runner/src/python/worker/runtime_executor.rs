@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Class-based v2 callbacks. Host this executor only in a restricted Rust worker;
-//! Python is not an in-process security boundary.
+//! V2 callbacks execute through PyO3 inside the Strategy service.
 
-use crate::python::worker::worker::WorkerRequest;
-use anyhow::ensure;
-use anyhow::Context;
-use anyhow::Result;
+use anyhow::{ensure, Context, Result};
+use pyo3::prelude::*;
+use pyo3::types::PyModule;
 use serde::Deserialize;
-use serde_json::json;
-use serde_json::Value;
-use sigbot_strategy_sdk::sdk::runtime::Strategy;
-use sigbot_strategy_sdk::sdk::runtime::StrategyContext;
-use sigbot_strategy_sdk::sdk::runtime::StrategyState;
-use sigbot_types::strategy::runtime::Effects;
-use sigbot_types::strategy::runtime::HyperparametersUpdate;
-use sigbot_types::strategy::runtime::StrategyEvent;
-use std::io::Read;
-use std::io::Write;
-use std::process::Command;
-use std::process::Stdio;
-use std::time::Duration;
-use std::time::Instant;
+use serde_json::{json, Value};
+use sigbot_strategy_sdk::sdk::runtime::{Strategy, StrategyContext, StrategyState};
+use sigbot_types::strategy::runtime::{Effects, HyperparametersUpdate, StrategyEvent};
+use std::sync::{Mutex, OnceLock};
 
-pub struct WorkerStrategy {
+pub struct EmbeddedPythonStrategy {
     code: String,
     class_name: String,
 }
@@ -36,7 +24,7 @@ struct CallbackResult {
     stderr: String,
 }
 
-impl WorkerStrategy {
+impl EmbeddedPythonStrategy {
     pub fn new(code: String, class_name: String) -> Result<Self> {
         ensure!(
             !code.is_empty() && code.len() <= 262_144,
@@ -49,119 +37,80 @@ impl WorkerStrategy {
         Ok(Self { code, class_name })
     }
 
+    /// Isolated globals and JSON drafts preserve the callback contract without a child process.
+    pub fn execute(&self, method: &str, context: Value, input: Value) -> Result<Value> {
+        ensure!(
+            matches!(method, "on_data" | "on_hyperparameters"),
+            "invalid strategy callback"
+        );
+        let context = serde_json::to_string(&context)?;
+        let input = serde_json::to_string(&input)?;
+        ensure!(
+            context.len() + input.len() + self.code.len() <= 2_097_152,
+            "strategy input exceeds 2 MiB"
+        );
+        // stdout/stderr are interpreter-wide. Keep capture and restoration atomic across callbacks.
+        static EXECUTION: OnceLock<Mutex<()>> = OnceLock::new();
+        let _execution = EXECUTION
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .map_err(|_| anyhow::anyhow!("embedded strategy execution lock poisoned"))?;
+        let output = Python::with_gil(|py| -> PyResult<String> {
+            let sdk = PyModule::from_code_bound(
+                py,
+                include_str!("../../../../sdk/src/sdk/runtime.py"),
+                "sigbot_sdk.py",
+                "_sigbot_runtime_sdk",
+            )?;
+            let policy = PyModule::from_code_bound(
+                py,
+                include_str!("runtime_policy.py"),
+                "sigbot_policy.py",
+                "_sigbot_runtime_policy",
+            )?;
+            policy
+                .getattr("EmbeddedStrategyPolicy")?
+                .call_method1("execute", (&self.code, &self.class_name, method, context, input, &sdk))?
+                .extract()
+        })
+        .context(
+            "embedded PyO3 strategy execution failed; install runner/requirements.txt for this Python interpreter",
+        )?;
+        ensure!(output.len() <= 2_097_152, "Python result exceeds 2 MiB bound");
+        Ok(serde_json::from_str(&output)?)
+    }
+
     fn invoke(&self, method: &str, context: &mut StrategyContext, input: Value) -> Result<Effects> {
-        let request = WorkerRequest {
-            code: self.code.clone(),
-            class_name: self.class_name.clone(),
-            method: method.to_owned(),
-            context: json!({"identity":context.identity(),"clock":{"now":context.now()},"configuration":context.configuration(),
-                "hyperparameters":context.hyperparameters(),"portfolio":context.portfolio(),"state":context.state}),
+        let result = self.execute(
+            method,
+            json!({
+                "identity":context.identity(), "clock":{"now":context.now()},
+                "configuration":context.configuration(), "hyperparameters":context.hyperparameters(),
+                "portfolio":context.portfolio(), "state":context.state,
+            }),
             input,
-        };
-        let output = match Self::execute_worker(serde_json::to_vec(&request)?) {
-            Ok(output) => output,
+        );
+        let result: CallbackResult = match result.and_then(|value| Ok(serde_json::from_value(value)?)) {
+            Ok(result) => result,
             Err(error) => {
                 context.record_log("ERROR", "python.exception", error.to_string())?;
                 return Err(error);
             }
         };
-        ensure!(output.len() <= 2_097_152, "Python result exceeds 2 MiB bound");
-        let result: CallbackResult = serde_json::from_slice(&output)?;
         context.record_log("INFO", "python.stdout", result.stdout)?;
         context.record_log("WARN", "python.stderr", result.stderr)?;
         if let Some(error) = result.error {
             context.record_log("ERROR", "python.exception", error.clone())?;
             anyhow::bail!("{}", error);
         }
-        let effects = result.effects.context("successful worker response needs Effects")?;
+        let effects = result.effects.context("successful callback needs Effects")?;
         effects.validate(context.now())?;
-        context.state = result.state.context("successful worker response needs a state draft")?;
+        context.state = result.state.context("successful callback needs a state draft")?;
         Ok(effects)
-    }
-
-    fn execute_worker(request: Vec<u8>) -> Result<Vec<u8>> {
-        ensure!(request.len() <= 2_097_152, "worker request exceeds 2 MiB");
-        let binary = std::env::var_os("SIGBOT_STRATEGY_WORKER_BINARY")
-            .map(std::path::PathBuf::from)
-            .unwrap_or(std::env::current_exe()?.with_file_name("sigbot-strategy-worker"));
-        ensure!(binary.is_absolute(), "strategy worker path must be absolute");
-        let directory = tempfile::tempdir()?;
-        let mut command = Command::new(binary);
-        command
-            .env_clear()
-            .env("PYTHONHASHSEED", "0")
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .env("PYTHONNOUSERSITE", "1")
-            .env("LC_ALL", "C.UTF-8")
-            .current_dir(directory.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::process::CommandExt;
-            let parent_pid = std::process::id() as libc::pid_t;
-            // SAFETY: only async-signal-safe syscalls run between fork and exec.
-            unsafe {
-                command.pre_exec(move || {
-                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    if libc::getppid() != parent_pid {
-                        return Err(std::io::Error::other("strategy host exited during worker creation"));
-                    }
-                    if libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
-        }
-        let mut child = command
-            .spawn()
-            .context("could not start credential-free Rust strategy worker")?;
-        let mut stdin = child.stdin.take().context("worker stdin missing")?;
-        let stdout = child.stdout.take().context("worker stdout missing")?;
-        let stderr = child.stderr.take().context("worker stderr missing")?;
-        let writer = std::thread::spawn(move || stdin.write_all(&request));
-        let output = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stdout.take(2_097_153).read_to_end(&mut bytes).map(|_| bytes)
-        });
-        let errors = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stderr.take(65_537).read_to_end(&mut bytes).map(|_| bytes)
-        });
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let result = loop {
-            if let Some(status) = child.try_wait()? {
-                break Ok(status);
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(anyhow::anyhow!("strategy worker exceeded 5 second wall deadline"));
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        let _ = writer.join();
-        let output = output
-            .join()
-            .map_err(|_| anyhow::anyhow!("worker output reader failed"))??;
-        let errors = errors
-            .join()
-            .map_err(|_| anyhow::anyhow!("worker error reader failed"))??;
-        let status = result?;
-        ensure!(
-            status.success(),
-            "strategy worker failed: {}",
-            String::from_utf8_lossy(&errors)
-        );
-        Ok(output)
     }
 }
 
-impl Strategy for WorkerStrategy {
+impl Strategy for EmbeddedPythonStrategy {
     fn on_hyperparameters(&mut self, context: &mut StrategyContext, update: &HyperparametersUpdate) -> Result<Effects> {
         self.invoke("on_hyperparameters", context, serde_json::to_value(update)?)
     }

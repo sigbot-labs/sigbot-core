@@ -92,6 +92,12 @@ impl WorkflowOrderProcessor {
                 && !config.input_node_ids.is_empty(),
             "order Workflow edges required"
         );
+        for producer in &config.input_node_ids {
+            sigbot_core::mgmt::apm::order_metrics::OrderMetrics::register_producer(
+                *producer,
+                &config.instrument.symbol,
+            );
+        }
         let database_url = get_config().storage.postgres.connection_url()?;
         let storage = OrderHandler::connect(&database_url).await?;
         let consumer = OrderEventWriter::owner(&config.scope, config.workflow_id, config.node_id);

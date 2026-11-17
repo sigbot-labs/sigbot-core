@@ -161,8 +161,28 @@ JWT Secret 回退，Chart 不保存明文值。
 
 Workflow 启动事务将图冻结到 `wf_run` 并置为 Controller 待处理状态；重复启动复用活跃 Run。
 接受请求不代表部署完成或成交。无作用域查询/删除必须拒绝；Worker 显式携带服务租户、
-环境和 Principal，缺身份不能扫描所有租户。这是内部生命周期契约，不是十领域 CRUD
-以外的新增公开路由。请求身份检查和 Hosted Login 部署见 [Kubernetes 手册](../../../runbooks/deployment.md#authguard)。
+环境和 Principal，缺身份不能扫描所有租户。HTTP 暴露
+`POST /api/v1/workflows/{id}/start?env=dev` 和 `POST /api/v1/workflows/{id}/stop?env=dev`，
+返回 `202 {"run_id":"..."}`。运行配置不可经 CRUD 改写。请求身份检查和 Hosted Login 部署见 [Kubernetes 手册](../../../runbooks/deployment.md#authguard)。
+
+## 内部 gRPC 与数据库边界
+
+目标为 API Server 独占数据库连接；组件之间通过 MQTT，同步领域操作通过内部 gRPC。
+`src/api/grpc/` 是 API 进程内协议适配层，复用 Core Handler/Repository；
+`src/core/src/transport/` 统一拥有内部 protobuf 契约与传输，不含 SQL；当前不提供独立客户端 SDK。目前只接入 Datafeed
+Ingest/Relay，其余领域和 Datafeed Query 仍待迁移，见[验收缺口](../../../development/handover.md)。
+
+`services.platform.api.grpc` 默认 enabled=true，bind_address=127.0.0.1:9092，
+endpoint=http://127.0.0.1:9092，token_secret=runtime_api_token，timeout_seconds=10。
+组件仅取得 Authguard 工作负载凭据，不持有签名密钥。API 检查 `/internal/datafeed` 写身份、
+租户/Workflow grant 和冻结活跃 Run 中的 Datafeed 节点。凭据由 Secret 提供。
+Controller 注入跨 Pod endpoint，远端 Worker 的 approved egress 需包含内部 API 的地址/端口。
+Helm 使用独立 ClusterIP Service，不将 gRPC 挂到公开 HTTP Service/Gateway。
+
+Ingest 复用 DurableMessage/DatafeedEvent，一次事务提交事件、投递身份、Checkpoint、Outbox。
+Relay 是有界双向流：API 持有一条待发记录的锁；组件用自己的 MQTT Client 发布，等待 PUBACK
+后确认。断连/确认超时回滚并允许重投，长连接定期重建以重新认证。协议限制消息大小、并发和
+确认时限，不传数据库连接、任意 SQL 或跨 RPC 事务句柄。
 
 <a id="mcp"></a>
 
@@ -174,7 +194,7 @@ Sigbot 维护 HTTP/A2A API，由独立部署的 mcpfather 生成服务把 HTTP O
 
 生成时，先通过获授权的 HTTP 入口取得 Sigbot 实际的 OpenAPI JSON。示例配置路径为 /swagger-ui/openapi.json，须结合 server.context_path 和 Gateway 的路由/权限；不要另写一份 API schema。然后调用相邻项目的 bin/mcpfather，以 --input 指定 schema、--output 指定独立的 sigbot-mcp 项目，使用生成器默认模式。当前本地生成器的可选 --validation 严格校验不接受 OpenAPI 3.1 中合法的 propertyNames；这是校验器兼容性限制，不改写 schema 掩盖该字段，也不宣称严格校验通过。完整命令见[英文生成步骤](api.md#mcp)。
 
-Sigbot schema 的十领域 50 个 CRUD 操作各自有 operationId；生成器负责 MCP tools、传输、OAuth 发现、认证和部署。生成代码放独立项目，不再塞回 Sigbot workspace。
+Sigbot schema 的十领域 50 个 CRUD 和两个 Workflow 生命周期操作各自有 operationId；生成器负责 MCP tools、传输、OAuth 发现、认证和部署。生成代码放独立项目，不再塞回 Sigbot workspace。
 
 分别配置 mcpfather 的前端 OIDC 与后端上游凭据，通过 Authguard/Gateway 以对应租户和服务主体调用 Sigbot。保留 env/domain grants 和 Trace Context，不透传 AI 客户端令牌，也不在 schema 中放机密值或绕过租户隔离。
 

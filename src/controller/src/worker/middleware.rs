@@ -3,10 +3,11 @@ use crate::worker::plan::WorkerPlan;
 use anyhow::Context;
 use anyhow::Result;
 use serde_json::json;
-use sigbot_types::controller::{MiddlewareDeployment, WorkerInfo, WorkerProvider};
+use sigbot_types::controller::{MiddlewareDeployment, WorkerConfiguration, WorkerInfo, WorkerProvider};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MiddlewareKind {
+    Postgres,
     Redis,
     Pgvector,
     Timescaledb,
@@ -14,10 +15,17 @@ pub enum MiddlewareKind {
 }
 
 impl MiddlewareKind {
-    pub const ALL: [Self; 4] = [Self::Redis, Self::Pgvector, Self::Timescaledb, Self::Emqx];
+    pub const ALL: [Self; 5] = [
+        Self::Postgres,
+        Self::Redis,
+        Self::Pgvector,
+        Self::Timescaledb,
+        Self::Emqx,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Postgres => "postgres",
             Self::Redis => "redis",
             Self::Pgvector => "pgvector",
             Self::Timescaledb => "timescaledb",
@@ -25,10 +33,45 @@ impl MiddlewareKind {
         }
     }
 
+    pub const fn password_key(self) -> Option<&'static str> {
+        match self {
+            Self::Postgres => Some("SIGBOT__STORAGE__POSTGRES__PASSWORD"),
+            Self::Timescaledb => Some("SIGBOT__SECRETS__VALUES__TIMESCALEDB_PASSWORD"),
+            Self::Pgvector => Some("SIGBOT__LLM__VECDB__PG_VECTOR__PASSWORD"),
+            _ => None,
+        }
+    }
+
+    pub fn initialization_command(self) -> Vec<String> {
+        let mut command = vec![
+            "/usr/local/bin/sigbot".into(),
+            "migrate".into(),
+            "--config".into(),
+            "/app/config/sigbot.yaml".into(),
+        ];
+        let extension = match self {
+            Self::Timescaledb => Some("timescaledb"),
+            Self::Pgvector => Some("vector"),
+            _ => None,
+        };
+        if let Some(extension) = extension {
+            command.extend(["--extension".into(), extension.into()]);
+        }
+        command
+    }
+
+    pub const fn replicas(self) -> usize {
+        if matches!(self, Self::Redis) {
+            6
+        } else {
+            1
+        }
+    }
+
     pub const fn port(self) -> u16 {
         match self {
             Self::Redis => 6379,
-            Self::Pgvector | Self::Timescaledb => 5432,
+            Self::Postgres | Self::Pgvector | Self::Timescaledb => 5432,
             Self::Emqx => 1883,
         }
     }
@@ -45,6 +88,7 @@ impl<'a> MiddlewareTopology<'a> {
 
     pub fn deployment(&self, kind: MiddlewareKind) -> Option<&'a MiddlewareDeployment> {
         match kind {
+            MiddlewareKind::Postgres => self.target.middleware.postgres.as_ref(),
             MiddlewareKind::Redis => self.target.middleware.redis.as_ref(),
             MiddlewareKind::Pgvector => self.target.middleware.pgvector.as_ref(),
             MiddlewareKind::Timescaledb => self.target.middleware.timescaledb.as_ref(),
@@ -66,14 +110,35 @@ impl<'a> MiddlewareTopology<'a> {
         }
     }
 
+    fn redis_nodes(&self) -> String {
+        let name = self.name(MiddlewareKind::Redis);
+        (0..MiddlewareKind::Redis.replicas())
+            .map(|index| {
+                let host = match &self.target.configuration {
+                    WorkerConfiguration::Kubernetes { namespace, .. } => {
+                        format!("{name}-{index}.{name}.{namespace}.svc.cluster.local")
+                    }
+                    _ => format!("{name}-{index}"),
+                };
+                format!("redis://{host}:6379")
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    pub fn database_kind(&self) -> MiddlewareKind {
+        MiddlewareKind::Postgres
+    }
+
     pub fn bind(&self, plan: &mut WorkerPlan) -> Result<()> {
-        if let Some(timescaledb) = self.deployment(MiddlewareKind::Timescaledb) {
-            let _ = timescaledb;
+        if self.deployment(self.database_kind()).is_some() {
             plan.environment
                 .insert("SIGBOT__STORAGE__PROVIDER".into(), "Postgres".into());
+            plan.environment
+                .insert("SIGBOT__STORAGE__POSTGRES__URL".into(), String::new());
             plan.environment.insert(
                 "SIGBOT__STORAGE__POSTGRES__HOST".into(),
-                self.host(MiddlewareKind::Timescaledb),
+                self.host(self.database_kind()),
             );
             plan.environment
                 .insert("SIGBOT__STORAGE__POSTGRES__PORT".into(), "5432".into());
@@ -85,6 +150,8 @@ impl<'a> MiddlewareTopology<'a> {
                 .insert("SIGBOT__STORAGE__POSTGRES__SCHEMA".into(), "public".into());
         }
         if self.deployment(MiddlewareKind::Pgvector).is_some() {
+            plan.environment
+                .insert("SIGBOT__LLM__VECDB__PG_VECTOR__URL".into(), String::new());
             plan.environment.insert(
                 "SIGBOT__LLM__VECDB__PG_VECTOR__HOST".into(),
                 self.host(MiddlewareKind::Pgvector),
@@ -101,10 +168,8 @@ impl<'a> MiddlewareTopology<'a> {
         if self.deployment(MiddlewareKind::Redis).is_some() {
             plan.environment
                 .insert("SIGBOT__CACHE__PROVIDER".into(), "Redis".into());
-            plan.environment.insert(
-                "SIGBOT__CACHE__REDIS__NODES".into(),
-                format!("redis://{}:6379", self.host(MiddlewareKind::Redis)),
-            );
+            plan.environment
+                .insert("SIGBOT__CACHE__REDIS__NODES".into(), self.redis_nodes());
         }
         if self.deployment(MiddlewareKind::Emqx).is_some() {
             let argument = plan

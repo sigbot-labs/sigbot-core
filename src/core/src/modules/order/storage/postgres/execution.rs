@@ -170,6 +170,19 @@ impl OrderExecutionPostgresRepository {
         .await?;
         MessagerPostgresRepository::complete(&mut tx, &consumer, &wire.durable).await?;
         tx.commit().await?;
+        crate::mgmt::apm::order_metrics::OrderMetrics::committed_execution(
+            fact.reservation_node_id,
+            &fact.symbol,
+            if fact.side == sigbot_types::order::intent::OrderSide::Buy {
+                "BUY"
+            } else {
+                "SELL"
+            },
+            fact.quantity,
+            filled == intent.quantity,
+        );
+        tracing::info!(run_id=%input.run_id, node_id=self.node_id, producer_node_id=fact.reservation_node_id,
+            completed=(filled == intent.quantity), "Order execution committed");
         Ok(true)
     }
 

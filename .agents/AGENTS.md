@@ -11,7 +11,7 @@
 
 ```text
 <src-dir-as-(rust|java|typescript)-source-root>|<pkg-dir-as-golang-source-root>|<app-dir-as-python-source-root>/
-    ├── [adapters/{rust/,golang/,python/,java/}]  # Client SDKs for multiple languages.
+    ├── [sdk/{rust/,golang/,python/,java/}]  # Client SDKs for multiple languages (If Need else delete this sdk directory).
     ├── common/<src|pkg|app>/{[audit-log/,error/,macro/,mem-prof,pprof/,telemetry/],...}
     ├── utils/<src|pkg|app>/
     ├── types/<src|pkg|app>/
@@ -184,10 +184,10 @@ cache/
 | `parent_span_id` | References only a parent span, never a business identifier | Same |
 | Shared rules | Run and trace identifiers have no fixed hierarchy; retries retain `run_id`, increment `attempt_no`, and create a new span | Same |
 
-## 7. Client SDKs for Multiple Languages
+## 7. Client SDKs for Multiple Languages (If Need else delete this sdk directory)
 
 ```text
-src/adapters/
+src/sdk/
 ├── config/config.(go|rs|py|ts)
 ├── model/{base,<domain-a>,<domain-b>}
 ├── <domain-a>/{<domain-a>,[ecosystem]}
@@ -217,7 +217,7 @@ src/adapters/
 ```text
 helm/<chart>/
 ├── {Chart.yaml,values.yaml}
-├── bootstrap/{common,<provider>-secrets-setup,*.env.example}
+├── bootstrap/{common,setup-secret-<provider>.sh,*.env.example}
 └── templates/{_helpers.tpl,platform/,gateway/,web/,<module>/}
 ```
 

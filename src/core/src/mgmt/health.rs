@@ -23,6 +23,23 @@ pub struct HealthReport {
 pub struct HealthRouter;
 
 impl HealthRouter {
+    pub fn component_routes() -> Router<SigbotState> {
+        Router::new()
+            .route("/_/healthz", get(Self::component_health))
+            .route("/_/livez", get(Self::liveness))
+    }
+
+    async fn component_health() -> (StatusCode, Json<HealthReport>) {
+        let (ready, components) = RuntimeReadiness::snapshot();
+        Self::response(
+            ready,
+            components
+                .into_iter()
+                .map(|(name, ready)| (name, if ready { "UP" } else { "DOWN" }))
+                .collect(),
+        )
+    }
+
     pub fn routes() -> Router<SigbotState> {
         Router::new()
             .route("/_/healthz", get(Self::health))

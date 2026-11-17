@@ -1,0 +1,1 @@
+../../src/controller/src/worker/redis/cluster.sh

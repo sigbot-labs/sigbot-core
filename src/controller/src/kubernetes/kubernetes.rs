@@ -41,6 +41,7 @@ pub struct KubernetesController {
 }
 impl KubernetesController {
     pub async fn for_worker(state: Arc<SigbotState>, target: &WorkerInfo) -> Result<Self> {
+        Self::validate_namespace(target, &state.config.services.platform.controller)?;
         // Dependencies may enable more than one rustls backend; retain an existing
         // process choice or install the backend used by kube before creating TLS.
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -119,6 +120,17 @@ impl KubernetesController {
         }
     }
 
+    fn validate_namespace(
+        target: &WorkerInfo,
+        config: &sigbot_core::config::config::ControllerProperties,
+    ) -> Result<()> {
+        ensure!(
+            Self::runtime(target)?.namespace == config.workers.namespace_for(target.tenant_id)?,
+            "Kubernetes worker namespace must match the configured tenant namespace prefix and tenant ID"
+        );
+        Ok(())
+    }
+
     fn specification_hash(
         target: &WorkerInfo,
         plan: &WorkerPlan,
@@ -136,6 +148,7 @@ impl KubernetesController {
         config: &sigbot_core::config::config::ControllerProperties,
         target: &WorkerInfo,
     ) -> Result<Deployment> {
+        Self::validate_namespace(target, config)?;
         let settings = &config.workers;
         let runtime = Self::runtime(target)?;
         ensure!(
@@ -250,61 +263,7 @@ impl KubernetesController {
     }
 
     pub fn network_policy(plan: &WorkerPlan, target: &WorkerInfo) -> Result<NetworkPolicy> {
-        let runtime = Self::runtime(target)?;
-        let mut egress = vec![
-            json!({"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],"ports":[{"protocol":"UDP","port":53},{"protocol":"TCP","port":53}]}),
-        ];
-        if !runtime.egress_cidrs.is_empty() {
-            ensure!(
-                !runtime.egress_ports.is_empty(),
-                "explicit worker egress ports required"
-            );
-            egress.push(json!({"to":runtime.egress_cidrs.iter().map(|cidr|json!({"ipBlock":{"cidr":cidr}})).collect::<Vec<_>>(),"ports":runtime.egress_ports.iter().map(|port|json!({"protocol":"TCP","port":port})).collect::<Vec<_>>() }));
-        }
-        // Pod selectors without namespace selectors are restricted to this
-        // namespace; service routing never opens an arbitrary tenant subnet.
-        for target in &plan.service_targets {
-            egress.push(
-                json!({"to":[{"podSelector":{"matchLabels":{"sigbot.io/worker":target.worker_name}}}],
-                "ports":[{"protocol":"TCP","port":target.port}]}),
-            );
-        }
-        for kind in crate::worker::middleware::MiddlewareKind::ALL {
-            if crate::worker::middleware::MiddlewareTopology::new(target)
-                .deployment(kind)
-                .is_some()
-            {
-                egress.push(json!({
-                    "to":[{"podSelector":{"matchLabels":{
-                        "sigbot.io/worker-target":target.id.to_string(),
-                        "sigbot.io/middleware":kind.as_str()
-                    }}}],
-                    "ports":[{"protocol":"TCP","port":kind.port()}]
-                }));
-            }
-        }
-        let ingress = plan
-            .service
-            .iter()
-            .filter(|service| !service.client_workers.is_empty() || !service.client_modules.is_empty())
-            .map(|service| {
-                let mut sources = service
-                    .client_workers
-                    .iter()
-                    .map(|worker| json!({"podSelector":{"matchLabels":{"sigbot.io/worker":worker}}}))
-                    .collect::<Vec<_>>();
-                sources.extend(
-                    service
-                        .client_modules
-                        .iter()
-                        .map(|module| json!({"podSelector":{"matchLabels":{"sigbot.io/module":module}}})),
-                );
-                json!({"from":sources,"ports":[{"protocol":"TCP","port":service.port}]})
-            })
-            .collect::<Vec<_>>();
-        Ok(serde_json::from_value(
-            json!({"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"name":plan.name,"namespace":runtime.namespace,"labels":{"app.kubernetes.io/managed-by":"sigbot-controller","sigbot.io/worker":plan.name}},"spec":{"podSelector":{"matchLabels":{"sigbot.io/worker":plan.name}},"policyTypes":["Ingress","Egress"],"ingress":ingress,"egress":egress}}),
-        )?)
+        super::network_policy::WorkerNetworkPolicy::manifest(plan, target)
     }
     async fn remove_service(&self, target: &WorkerInfo, plan: &WorkerPlan) -> Result<()> {
         let services: Api<Service> = Api::namespaced(self.client.clone(), Self::runtime(target)?.namespace);
@@ -333,6 +292,7 @@ impl KubernetesController {
 #[async_trait]
 impl WorkerProvider for KubernetesController {
     async fn prepare(&self, target: &WorkerInfo) -> Result<WorkerHealth> {
+        Self::validate_namespace(target, &self.state.config.services.platform.controller)?;
         crate::kubernetes::middleware::KubernetesMiddleware::new(
             self.client.clone(),
             target,
@@ -343,6 +303,7 @@ impl WorkerProvider for KubernetesController {
     }
 
     async fn apply(&self, target: &WorkerInfo, plan: &WorkerPlan) -> Result<WorkerHealth> {
+        Self::validate_namespace(target, &self.state.config.services.platform.controller)?;
         let runtime = Self::runtime(target)?;
         if plan.persistent_logs {
             let claims: Api<PersistentVolumeClaim> = Api::namespaced(self.client.clone(), runtime.namespace);

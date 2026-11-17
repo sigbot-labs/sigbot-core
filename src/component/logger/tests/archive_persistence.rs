@@ -12,7 +12,7 @@ use sigbot_types::Uuid;
 
 struct Fixture;
 impl Fixture {
-    fn message(run: Uuid, seq: i64) -> DurableMessage<LogLine> {
+    fn message(workflow: Uuid, run: Uuid, seq: i64) -> DurableMessage<LogLine> {
         let now = Utc::now();
         DurableMessage {
             version: 2,
@@ -20,7 +20,7 @@ impl Fixture {
                 env: "log-archive-test".into(),
                 tenant_id: Uuid::parse_str("0192f7b2-5c00-7000-8000-000000000601").unwrap(),
             },
-            workflow_id: Some(Uuid::parse_str("0192f7b2-5c00-7000-8000-000000000602").unwrap()),
+            workflow_id: Some(workflow),
             account_id: None,
             node_id: 1,
             target_node_id: None,
@@ -53,14 +53,14 @@ async fn durable_restart_late_cursor_dedup_and_scope() -> Result<()> {
         spool_path: directory.path().join("archive.sqlite"),
         max_buffer_bytes: 1_048_576,
         bucket: "sigbot-marketpulse-logs".into(),
-        endpoint: "http://127.0.0.1:19000".into(),
+        endpoint: std::env::var("MARKETPULSE_LOG_ARCHIVE_ENDPOINT")?,
         region: "us-east-1".into(),
         access_key_secret: "minio_access_key".into(),
         secret_key_secret: "minio_secret_key".into(),
         allow_http: true,
     };
     let run = Uuid::now_v7();
-    let first = Fixture::message(run, 1);
+    let first = Fixture::message(Uuid::now_v7(), run, 1);
     let workflow_id = first.workflow_id.expect("log fixture workflow");
     sqlx::query(
         "INSERT INTO workflow_info(id,env,tenant_id,name) VALUES($1,$2,$3,'log archive integration') ON CONFLICT DO NOTHING",
@@ -100,7 +100,7 @@ async fn durable_restart_late_cursor_dedup_and_scope() -> Result<()> {
     assert_eq!(rows.len(), 1);
     let cursor = rows[0].0;
     assert_eq!(rows[0].1.payload.content, first.payload.content);
-    assert!(archive.append(&Fixture::message(run, 0)).await?);
+    assert!(archive.append(&Fixture::message(workflow_id, run, 0)).await?);
     archive.archive_pending(4).await?;
     let late = archive.read(&stream, cursor, 10).await?;
     assert_eq!(late.len(), 1);

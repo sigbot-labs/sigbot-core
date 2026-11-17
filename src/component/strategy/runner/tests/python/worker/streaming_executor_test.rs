@@ -90,6 +90,7 @@ fn test_streaming_executor() {
             properties: None,
             sys_environment: Some(HashMap::new()),
             run_mode: "STREAMING".to_string(),
+            ..Default::default()
         }),
         Arc::new(StrategyInfo::default()),
     );
@@ -140,6 +141,7 @@ fn test_streaming_executor_multi_thread_and_mock_cost() {
             properties: None,
             sys_environment: Some(HashMap::new()),
             run_mode: "STREAMING".to_string(),
+            ..Default::default()
         }),
         Arc::new(StrategyInfo::default()),
     ));

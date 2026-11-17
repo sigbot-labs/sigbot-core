@@ -95,7 +95,7 @@ history/window/group/aggregate/predict 查询使用有界计划和持久事实�
 
 ## 主动多所行情快照
 
-`ctx.market.snapshot(query)` 仍只生成 Workflow 请求。网络访问在宿主 Datafeed 执行，Python worker 不持有连接或交易凭据。Exchange 提供可复用的只读 SDK 适配器，Datafeed 是市场事实的唯一持久化和发布方。
+`ctx.market.snapshot(query)` 仍只生成 Workflow 请求。网络访问在宿主 Datafeed 执行，策略 Python 代码不持有连接或交易凭据。新增外部输入必须扩展 Datafeed source/provider，完成规范化后经 Messager 投递，策略不能自行抓取。Exchange 提供可复用的只读 SDK 适配器，Datafeed 是市场事实的唯一持久化和发布方。
 
 ### 显式启用
 

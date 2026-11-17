@@ -111,7 +111,11 @@ impl QueryFixture {
 async fn as_of_uses_only_persisted_facts_and_duplicate_request_keeps_canonical_reply() -> anyhow::Result<()> {
     let fixture = QueryFixture::create().await?;
     let as_of = DateTime::from_timestamp_millis((Utc::now() - Duration::minutes(1)).timestamp_millis()).unwrap();
-    let ingestor = PersistedDatafeedIngestor::from_properties(&fixture.properties, "fixture").await?;
+    let ingestor = PersistedDatafeedIngestor::from_repository(
+        &fixture.properties,
+        "fixture",
+        sigbot_core::modules::datafeed::handler::datafeed::DatafeedHandler::from_pool(fixture.pool.clone()),
+    )?;
     for (id, available, price) in [("known", as_of, "79"), ("future", as_of + Duration::seconds(1), "1000")] {
         ingestor
             .ingest(&serde_json::to_vec(
@@ -232,7 +236,11 @@ async fn active_latest_commits_two_real_sources_and_reply_once_across_restart() 
 async fn independent_symbol_checkpoints_and_reversed_queries_preserve_results() -> anyhow::Result<()> {
     let fixture = QueryFixture::create().await?;
     let as_of = DateTime::from_timestamp_millis((Utc::now() - Duration::minutes(1)).timestamp_millis()).unwrap();
-    let ingestor = PersistedDatafeedIngestor::from_properties(&fixture.properties, "fixture").await?;
+    let ingestor = PersistedDatafeedIngestor::from_repository(
+        &fixture.properties,
+        "fixture",
+        sigbot_core::modules::datafeed::handler::datafeed::DatafeedHandler::from_pool(fixture.pool.clone()),
+    )?;
     for (symbol, seq, price) in [("HYPEUSDC", 100, "79"), ("BTCUSDC", 1, "68000")] {
         ingestor
             .ingest(&serde_json::to_vec(&json!({"source":"history-fixture",

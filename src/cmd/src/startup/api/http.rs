@@ -86,6 +86,24 @@ impl SigbotHttpStarter {
         );
         let http_state = app_state.clone();
         let context = ApplicationContext::global();
+        if config.services.platform.api.grpc.enabled {
+            let state = Arc::new(app_state.clone());
+            let address = config.services.platform.api.grpc.bind_address.clone();
+            context
+                .register_with_shutdown_phase::<dyn sigbot_grpc::grpc::IGrpcApi, _>("internal-api", 20, move || {
+                    let state = state.clone();
+                    let address = address.clone();
+                    async move {
+                        Ok(sigbot_grpc::grpc::TonicGrpcApi::bind(state, &address).await?
+                            as Arc<dyn sigbot_grpc::grpc::IGrpcApi>)
+                    }
+                })
+                .expect("internal API registration failed");
+            context
+                .get::<dyn sigbot_grpc::grpc::IGrpcApi>("internal-api")
+                .await
+                .expect("internal API startup failed");
+        }
         context
             .register_if_absent::<dyn IHttpApi, _>("http-main", move || {
                 let state = http_state.clone();

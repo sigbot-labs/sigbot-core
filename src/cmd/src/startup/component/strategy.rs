@@ -53,7 +53,7 @@ impl SigbotStrategyStarter {
     #[tokio::main]
     pub async fn run(matches: &clap::ArgMatches, verbose: bool) {
         let service = Self::default();
-        let signal_handle = service.management.start().await;
+        let signal_handle = service.management.start_component().await;
         print_banner(verbose, Self::ASCII_NAME, None);
 
         Self::start(matches, verbose).await;

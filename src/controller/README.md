@@ -73,8 +73,12 @@ Kubernetes 使用官方 `kube` client 和 server-side apply。组件 Deployment 
 decision owner，使用确定性名称、`Recreate` 和规格 hash；管理探针只有在消息订阅与
 关键消费任务就绪后才报告 ready。Pod 默认无 service-account token、无 root、无额外
 capability、只读根文件系统，并配置 request/limit、临时盘和 deny-by-default
-NetworkPolicy。DNS 默认允许；远端中间件和交易所出站必须通过 Worker 的批准 CIDR/
-端口配置。
+NetworkPolicy。DNS 默认允许；一般组件的远端中间件和交易所出站通过 Worker 的批准
+CIDR/端口配置。Strategy Pod 使用 `services.component.strategy.policy.network`
+（`mode: none|allowlist|denylist`，`allowed/denied` 为 CIDR），不继承 Worker 的通用
+出站权限；仅单独保留 DNS、所选租户中间件及配置的平台 namespace 内部 API 等运行时通信。
+Workflow 不能覆盖该策略，Controller 先应用 NetworkPolicy，成功后再应用 Deployment。
+集群须有支持 NetworkPolicy 的 CNI；Python 策略本身仍无网络/IO 能力。
 
 Backtest 节点额外获得稳定 ClusterIP Service。Order 的 Paper/Backtest 模式必须声明
 唯一的 Backtest execution node；Controller 派生内部 DNS，并只向声明的 Order Pod
@@ -105,7 +109,7 @@ NFS SQLite 文件。
 
 ```bash
 cargo test -p sigbot-controller --test worker_lifecycle
-python3 use-cases/marketpulse-autonomy-quantification/e2e/runner.py \
+python3 use-cases/marketpulse-autonomy-quantification/runner.py \
   --scenario kubernetes-prepare --scenario rust-deployment \
   --deployer kubernetes
 ```

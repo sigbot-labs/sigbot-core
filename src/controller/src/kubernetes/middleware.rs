@@ -2,6 +2,7 @@
 use crate::kubernetes::kubernetes::KubernetesController;
 use crate::worker::middleware::{MiddlewareKind, MiddlewareTopology};
 use crate::worker::reconciler::WorkerHealth;
+use crate::worker::redis::RedisRuntime;
 use anyhow::ensure;
 use anyhow::Context;
 use anyhow::Result;
@@ -45,23 +46,29 @@ impl<'a> KubernetesMiddleware<'a> {
             health.ready &= current.ready;
             health.restarted |= current.restarted;
         }
-        let migration = if topology.deployment(MiddlewareKind::Timescaledb).is_some() {
-            if health.ready {
-                self.migrate().await?
+        for kind in [
+            MiddlewareKind::Postgres,
+            MiddlewareKind::Timescaledb,
+            MiddlewareKind::Pgvector,
+        ] {
+            let migration = if topology.deployment(kind).is_some() {
+                if health.ready {
+                    self.migrate(kind).await?
+                } else {
+                    WorkerHealth::default()
+                }
             } else {
-                WorkerHealth::default()
-            }
-        } else {
-            self.remove_migration().await?
-        };
-        health.ready &= migration.ready;
-        health.restarted |= migration.restarted;
+                self.remove_migration(kind).await?
+            };
+            health.ready &= migration.ready;
+            health.restarted |= migration.restarted;
+        }
         Ok(health)
     }
 
-    async fn migrate(&self) -> Result<WorkerHealth> {
+    async fn migrate(&self, kind: MiddlewareKind) -> Result<WorkerHealth> {
         let runtime = KubernetesController::runtime(self.target)?;
-        let base = MiddlewareTopology::new(self.target).name(MiddlewareKind::Timescaledb);
+        let base = MiddlewareTopology::new(self.target).name(kind);
         let name = format!("{base}-migration");
         let jobs: Api<Job> = Api::namespaced(self.client.clone(), runtime.namespace);
         let hash = format!(
@@ -73,7 +80,7 @@ impl<'a> KubernetesMiddleware<'a> {
             ))?)
         );
         if let Some(current) = jobs.get_opt(&name).await? {
-            self.require_ownership(&current.metadata, MiddlewareKind::Timescaledb)?;
+            self.require_ownership(&current.metadata, kind)?;
             let actual = current
                 .metadata
                 .annotations
@@ -96,7 +103,7 @@ impl<'a> KubernetesMiddleware<'a> {
                 restarted: false,
             });
         }
-        let labels = self.labels(MiddlewareKind::Timescaledb);
+        let labels = self.labels(kind);
         let job: Job = serde_json::from_value(json!({
             "apiVersion":"batch/v1",
             "kind":"Job",
@@ -119,13 +126,15 @@ impl<'a> KubernetesMiddleware<'a> {
                             "name":"migration",
                             "image":self.sigbot_image,
                             "imagePullPolicy":"IfNotPresent",
-                            "command":["python3","/app/migration/migrate.py","--provider","postgres"],
+                            "command":kind.initialization_command(),
                             "env":[
-                                {"name":"PGHOST","value":base},
-                                {"name":"PGPORT","value":"5432"},
-                                {"name":"PGUSER","value":"postgres"},
-                                {"name":"PGDATABASE","value":"postgres"},
-                                {"name":"PGPASSWORD","valueFrom":{"secretKeyRef":{"name":runtime.runtime_secret,"key":"SIGBOT__STORAGE__POSTGRES__PASSWORD"}}}
+                                {"name":"SIGBOT__STORAGE__PROVIDER","value":"Postgres"},
+                                {"name":"SIGBOT__STORAGE__POSTGRES__URL","value":""},
+                                {"name":"SIGBOT__STORAGE__POSTGRES__HOST","value":base},
+                                {"name":"SIGBOT__STORAGE__POSTGRES__PORT","value":"5432"},
+                                {"name":"SIGBOT__STORAGE__POSTGRES__USERNAME","value":"postgres"},
+                                {"name":"SIGBOT__STORAGE__POSTGRES__DATABASE","value":"postgres"},
+                                {"name":"SIGBOT__STORAGE__POSTGRES__PASSWORD","valueFrom":{"secretKeyRef":{"name":runtime.runtime_secret,"key":kind.password_key().expect("database password key")}}}
                             ],
                             "resources":{"requests":{"cpu":"50m","memory":"64Mi"},"limits":{"cpu":"500m","memory":"256Mi"}},
                             "securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}},
@@ -145,15 +154,12 @@ impl<'a> KubernetesMiddleware<'a> {
         })
     }
 
-    async fn remove_migration(&self) -> Result<WorkerHealth> {
+    async fn remove_migration(&self, kind: MiddlewareKind) -> Result<WorkerHealth> {
         let runtime = KubernetesController::runtime(self.target)?;
-        let name = format!(
-            "{}-migration",
-            MiddlewareTopology::new(self.target).name(MiddlewareKind::Timescaledb)
-        );
+        let name = format!("{}-migration", MiddlewareTopology::new(self.target).name(kind));
         let jobs: Api<Job> = Api::namespaced(self.client.clone(), runtime.namespace);
         if let Some(current) = jobs.get_opt(&name).await? {
-            self.require_ownership(&current.metadata, MiddlewareKind::Timescaledb)?;
+            self.require_ownership(&current.metadata, kind)?;
             jobs.delete(&name, &DeleteParams::foreground()).await?;
         }
         Ok(WorkerHealth {
@@ -184,7 +190,7 @@ impl<'a> KubernetesMiddleware<'a> {
             .patch(&name, &params, &Patch::Apply(self.stateful_set(kind, deployment)?))
             .await
             .with_context(|| format!("{} StatefulSet apply failed", kind.as_str()))?;
-        let replicas = Self::replicas(kind);
+        let replicas = kind.replicas() as i32;
         let ready = result.status.as_ref().is_some_and(|status| {
             status.observed_generation == result.metadata.generation
                 && status.ready_replicas == Some(replicas)
@@ -253,8 +259,9 @@ impl<'a> KubernetesMiddleware<'a> {
         let name = topology.name(kind);
         let labels = self.labels(kind);
         let mount_path = match kind {
-            MiddlewareKind::Redis => "/bitnami/redis/data",
-            MiddlewareKind::Pgvector => "/var/lib/postgresql/data",
+            MiddlewareKind::Redis => "/data",
+            MiddlewareKind::Postgres => "/bitnami/postgresql",
+            MiddlewareKind::Pgvector => "/var/lib/postgresql",
             MiddlewareKind::Timescaledb => "/home/postgres/pgdata/data",
             MiddlewareKind::Emqx => "/opt/emqx/data",
         };
@@ -280,13 +287,16 @@ impl<'a> KubernetesMiddleware<'a> {
             "securityContext":{"seccompProfile":{"type":"RuntimeDefault"}},
             "containers":[container]
         });
-        if matches!(kind, MiddlewareKind::Pgvector | MiddlewareKind::Timescaledb) {
-            pod_spec["volumes"] =
-                json!([{"name":"database-init","configMap":{"name":runtime.runtime_config_map,"optional":true}}]);
-            pod_spec["containers"][0]["volumeMounts"]
-                .as_array_mut()
-                .context("middleware volume mounts missing")?
-                .push(json!({"name":"database-init","mountPath":"/docker-entrypoint-initdb.d","readOnly":true}));
+        if let Some(group) = match kind {
+            MiddlewareKind::Postgres => Some(1001),
+            MiddlewareKind::Redis | MiddlewareKind::Pgvector => Some(999),
+            MiddlewareKind::Timescaledb => Some(1000),
+            _ => None,
+        } {
+            pod_spec["securityContext"]["fsGroup"] = json!(group);
+            pod_spec["containers"][0]["securityContext"]["runAsUser"] = json!(group);
+            pod_spec["containers"][0]["securityContext"]["runAsGroup"] = json!(group);
+            pod_spec["containers"][0]["securityContext"]["runAsNonRoot"] = json!(true);
         }
         Ok(serde_json::from_value(json!({
             "apiVersion":"apps/v1",
@@ -294,7 +304,7 @@ impl<'a> KubernetesMiddleware<'a> {
             "metadata":{"name":name,"namespace":runtime.namespace,"labels":labels},
             "spec":{
                 "serviceName":name,
-                "replicas":Self::replicas(kind),
+                "replicas":(kind.replicas() as i32),
                 "podManagementPolicy":if kind == MiddlewareKind::Redis { "Parallel" } else { "OrderedReady" },
                 "selector":{"matchLabels":labels},
                 "template":{"metadata":{"labels":labels},"spec":pod_spec},
@@ -316,8 +326,9 @@ impl<'a> KubernetesMiddleware<'a> {
     ) -> Result<()> {
         let password_key = match kind {
             MiddlewareKind::Redis => Some("SIGBOT__CACHE__REDIS__PASSWORD"),
+            MiddlewareKind::Postgres => Some("SIGBOT__STORAGE__POSTGRES__PASSWORD"),
             MiddlewareKind::Pgvector => Some("SIGBOT__LLM__VECDB__PG_VECTOR__PASSWORD"),
-            MiddlewareKind::Timescaledb => Some("SIGBOT__STORAGE__POSTGRES__PASSWORD"),
+            MiddlewareKind::Timescaledb => Some("SIGBOT__SECRETS__VALUES__TIMESCALEDB_PASSWORD"),
             MiddlewareKind::Emqx => None,
         };
         let mut environment = Vec::new();
@@ -331,7 +342,7 @@ impl<'a> KubernetesMiddleware<'a> {
         }
         match kind {
             MiddlewareKind::Redis => {
-                let nodes = (0..Self::replicas(kind))
+                let nodes = (0..(kind.replicas() as i32))
                     .map(|index| format!("{name}-{index}.{name}.{namespace}.svc.cluster.local"))
                     .collect::<Vec<_>>()
                     .join(" ");
@@ -339,14 +350,26 @@ impl<'a> KubernetesMiddleware<'a> {
                     json!({"name":"POD_NAME","valueFrom":{"fieldRef":{"fieldPath":"metadata.name"}}}),
                     json!({"name":"REDISCLI_AUTH","valueFrom":{"secretKeyRef":{"name":secret,"key":"SIGBOT__CACHE__REDIS__PASSWORD"}}}),
                     json!({"name":"REDIS_NODES","value":nodes}),
+                    json!({"name":"REDIS_CLUSTER_REPLICAS","value":"1"}),
+                    json!({"name":"REDIS_ANNOUNCE_HOSTNAME","value":format!("$(POD_NAME).{name}.{namespace}.svc.cluster.local")}),
                 ]);
-                container["command"] = json!(["/bin/bash", "-ec"]);
-                container["args"] = json!(["ordinal=\"${POD_NAME##*-}\"; if [[ \"$ordinal\" == \"0\" ]]; then export REDIS_CLUSTER_CREATOR=yes REDIS_CLUSTER_REPLICAS=1; fi; exec /opt/bitnami/scripts/redis-cluster/entrypoint.sh /opt/bitnami/scripts/redis-cluster/run.sh"]);
+                container["command"] = json!(["/bin/sh", "-ec"]);
+                container["args"] = json!([
+                    format!(
+                        r#"if [ "${{POD_NAME##*-}}" = 0 ]; then export REDIS_CLUSTER_CREATOR=yes; fi;
+{}"#,
+                        RedisRuntime::PROGRAM
+                    ),
+                    "--",
+                    "serve"
+                ]);
+                container["readinessProbe"] = json!({"exec":{"command":["/bin/sh","-ec",RedisRuntime::HEALTHCHECK]},"initialDelaySeconds":5,"periodSeconds":5,"timeoutSeconds":3});
                 container["ports"]
                     .as_array_mut()
                     .unwrap()
                     .push(json!({"name":"cluster-bus","containerPort":16379}));
             }
+            MiddlewareKind::Postgres => environment.extend([json!({"name":"POSTGRES_DATABASE","value":"postgres"})]),
             MiddlewareKind::Pgvector => environment.extend([
                 json!({"name":"POSTGRES_USER","value":"postgres"}),
                 json!({"name":"POSTGRES_DB","value":"postgres"}),
@@ -360,6 +383,7 @@ impl<'a> KubernetesMiddleware<'a> {
                 environment.extend([
                     json!({"name":"POD_NAME","valueFrom":{"fieldRef":{"fieldPath":"metadata.name"}}}),
                     json!({"name":"EMQX_NODE__NAME","value":format!("emqx@$(POD_NAME).{name}.{namespace}.svc.cluster.local")}),
+                    json!({"name":"ERL_AFLAGS","valueFrom":{"secretKeyRef":{"name":secret,"key":"ERL_AFLAGS","optional":true}}}),
                     json!({"name":"EMQX_DURABLE_SESSIONS__ENABLE","value":"true"}),
                     json!({"name":"EMQX_DURABLE_SESSIONS__MESSAGE_RETENTION_PERIOD","value":"7d"}),
                     json!({"name":"EMQX_MQTT__SESSION_EXPIRY_INTERVAL","value":"7d"}),
@@ -405,13 +429,5 @@ impl<'a> KubernetesMiddleware<'a> {
             "refusing to alter middleware outside this worker target"
         );
         Ok(())
-    }
-
-    const fn replicas(kind: MiddlewareKind) -> i32 {
-        if matches!(kind, MiddlewareKind::Redis) {
-            6
-        } else {
-            1
-        }
     }
 }

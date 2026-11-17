@@ -1,0 +1,14 @@
+# Verified official MinIO binary fallback for restricted registry access.
+# E2EImagesDefinitions.minio_binary owns the upstream checksum and provenance.
+ARG RUNTIME_IMAGE=debian:trixie-slim
+FROM ${RUNTIME_IMAGE}
+COPY minio /usr/local/bin/minio
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --chown=1000:1000 data /data
+# Preserve the upstream Helm chart's standard shell/entrypoint contract.
+RUN printf '#!/bin/sh\nexec "$@"\n' > /usr/bin/docker-entrypoint.sh && \
+    chmod 755 /usr/bin/docker-entrypoint.sh && \
+    mkdir -p /etc/minio/certs && chown 1000:1000 /etc/minio/certs
+ENV HOME=/tmp
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/minio"]

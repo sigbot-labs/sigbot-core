@@ -13,12 +13,13 @@ use serde_json::json;
 use sigbot_core::config::config::get_config;
 use sigbot_core::config::config::DatafeedProperties;
 use sigbot_core::modules::datafeed::handler::datafeed::DatafeedHandler;
+use sigbot_core::transport::{IRuntimeApi, RuntimeApiClient};
 use sigbot_messager::messager::IMessager;
 use sigbot_messager::messager::OutboxRelay;
 use sigbot_types::datafeed::datafeed::DatafeedProvider;
 use sigbot_types::datafeed::event::DatafeedEvent;
 use sigbot_types::datafeed::event::DatafeedPublication;
-use sigbot_types::messager::envelope::TraceContext;
+use sigbot_types::messager::envelope::{DurableMessage, MessageKind, TraceContext};
 use sigbot_types::messager::topic::MessageScope;
 use sigbot_types::Uuid;
 use std::collections::HashMap;
@@ -42,18 +43,58 @@ pub trait IDatafeed: IProvider {
 
 #[derive(Clone)]
 pub struct PersistedDatafeedIngestor {
-    handler: DatafeedHandler,
+    persistence: DatafeedPersistence,
     scope: MessageScope,
     workflow_id: Uuid,
     node_id: i64,
     run_id: Uuid,
     traceparent: String,
     producer: String,
-    relay: Arc<tokio::sync::Mutex<Option<OutboxRelay>>>,
+    source: String,
+    relay: Arc<tokio::sync::Mutex<Option<DatafeedRelay>>>,
+}
+
+#[derive(Clone)]
+enum DatafeedPersistence {
+    Api(RuntimeApiClient),
+    Repository(DatafeedHandler),
+}
+
+enum DatafeedRelay {
+    Local(OutboxRelay),
+    Api(JoinHandle<()>),
 }
 
 impl PersistedDatafeedIngestor {
     pub async fn from_properties(properties: &HashMap<String, String>, provider: &str) -> Result<Self> {
+        let config = get_config();
+        let api = &config.services.platform.api.grpc;
+        ensure!(
+            api.enabled,
+            "Datafeed requires the internal API; database fallback is disabled"
+        );
+        let client = RuntimeApiClient::new(
+            &api.endpoint,
+            config.secrets.require(&api.token_secret)?,
+            Duration::from_secs(api.timeout_seconds),
+        )?;
+        Self::configured(properties, provider, DatafeedPersistence::Api(client))
+    }
+
+    /// Explicit repository injection for isolated integration contracts. Runtime startup uses gRPC.
+    pub fn from_repository(
+        properties: &HashMap<String, String>,
+        provider: &str,
+        handler: DatafeedHandler,
+    ) -> Result<Self> {
+        Self::configured(properties, provider, DatafeedPersistence::Repository(handler))
+    }
+
+    fn configured(
+        properties: &HashMap<String, String>,
+        provider: &str,
+        persistence: DatafeedPersistence,
+    ) -> Result<Self> {
         let get = |key: &str| {
             properties
                 .get(&format!("{provider}_{key}"))
@@ -66,8 +107,6 @@ impl PersistedDatafeedIngestor {
             tenant_id: get("tenant_id")?.parse()?,
         };
         scope.validate()?;
-        let database_url = get_config().storage.postgres.connection_url()?;
-        let handler = DatafeedHandler::connect(&database_url).await?;
         let traceparent = get("traceparent")?;
         TraceContext::parse(&traceparent)?;
         let producer = format!(
@@ -78,13 +117,14 @@ impl PersistedDatafeedIngestor {
             get("node_id")?
         );
         let instance = Self {
-            handler,
+            persistence,
             scope,
             workflow_id: get("workflow_id")?.parse()?,
             node_id: get("node_id")?.parse()?,
             run_id: get("run_id")?.parse()?,
             traceparent,
             producer,
+            source: provider.to_owned(),
             relay: Arc::new(tokio::sync::Mutex::new(None)),
         };
         ensure!(
@@ -106,18 +146,73 @@ impl PersistedDatafeedIngestor {
             producer: &self.producer,
             traceparent: &self.traceparent,
         };
-        self.handler.ingest(&publication, event).await?;
+        match &self.persistence {
+            DatafeedPersistence::Repository(handler) => {
+                handler.ingest(&publication, event).await?;
+            }
+            DatafeedPersistence::Api(client) => {
+                let message = self.message(event.clone(), event.event_time, event.available_time);
+                client.ingest(&message).await?;
+            }
+        }
         Ok(())
+    }
+
+    fn message<T>(&self, payload: T, event_time: DateTime<Utc>, available_time: DateTime<Utc>) -> DurableMessage<T> {
+        DurableMessage {
+            version: 2,
+            scope: self.scope.clone(),
+            workflow_id: Some(self.workflow_id),
+            account_id: None,
+            node_id: self.node_id,
+            target_node_id: None,
+            run_id: self.run_id,
+            seq: 0,
+            attempt_no: 0,
+            kind: MessageKind::Event,
+            event_time,
+            available_time,
+            produced_at: Utc::now(),
+            traceparent: self.traceparent.clone(),
+            payload,
+        }
     }
 
     pub async fn start_relay(&self, messager: Arc<dyn IMessager>) -> Result<()> {
         let mut relay = self.relay.lock().await;
         ensure!(relay.is_none(), "datafeed outbox relay already started");
-        *relay = Some(OutboxRelay::start(
-            self.handler.messager(),
-            self.producer.clone(),
-            messager,
-        ));
+        *relay = Some(match &self.persistence {
+            DatafeedPersistence::Repository(handler) => {
+                DatafeedRelay::Local(OutboxRelay::start(handler.messager(), self.producer.clone(), messager))
+            }
+            DatafeedPersistence::Api(client) => {
+                let client = client.clone();
+                let identity = self.message(json!({"source":self.source}), Utc::now(), Utc::now());
+                let producer = self.producer.clone();
+                DatafeedRelay::Api(tokio::spawn(async move {
+                    let readiness =
+                        common_telemetry::readiness::RuntimeReadiness::task(format!("datafeed.api:{producer}"));
+                    loop {
+                        let mqtt = messager.clone();
+                        let result = client
+                            .relay(
+                                &identity,
+                                move |topic, message| {
+                                    let mqtt = mqtt.clone();
+                                    async move { mqtt.publish_confirmed(&topic, &message).await }
+                                },
+                                |ready| readiness.set(ready),
+                            )
+                            .await;
+                        readiness.set(false);
+                        if let Err(error) = result {
+                            tracing::warn!(%error, "Datafeed API relay will reconnect");
+                        }
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }))
+            }
+        });
         Ok(())
     }
 }
@@ -126,7 +221,13 @@ impl PersistedDatafeedIngestor {
 impl IProvider for PersistedDatafeedIngestor {
     async fn close(&self) -> anyhow::Result<()> {
         if let Some(relay) = self.relay.lock().await.take() {
-            relay.close();
+            match relay {
+                DatafeedRelay::Local(relay) => relay.close(),
+                DatafeedRelay::Api(task) => {
+                    task.abort();
+                    let _ = task.await;
+                }
+            }
         }
         Ok(())
     }

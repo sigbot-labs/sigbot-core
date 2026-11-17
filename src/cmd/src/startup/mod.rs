@@ -22,6 +22,7 @@ pub mod api;
 pub mod component;
 pub mod controller;
 pub mod internal;
+pub mod migration;
 pub mod standalone;
 
 use api::http::SigbotHttpStarter;
@@ -59,6 +60,13 @@ static SUBCOMMAND_MAP: OnceLock<Vec<(&'static str, (SubcommandBuildFn, Subcomman
 pub fn register_subcommand_handles() -> &'static Vec<(&'static str, (SubcommandBuildFn, SubcommandHandleFn))> {
     SUBCOMMAND_MAP.get_or_init(|| {
         let mut vec = Vec::new();
+        vec.push((
+            migration::SigbotMigrationStarter::COMMAND_NAME,
+            (
+                migration::SigbotMigrationStarter::build as SubcommandBuildFn,
+                migration::SigbotMigrationStarter::run as SubcommandHandleFn,
+            ),
+        ));
         vec.push((
             SigbotStandaloneStarter::COMMAND_NAME,
             (

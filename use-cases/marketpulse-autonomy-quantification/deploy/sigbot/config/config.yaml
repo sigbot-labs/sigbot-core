@@ -1,0 +1,238 @@
+endpoints:
+  twitter: http://127.0.0.1:18481
+  truthsocial: http://127.0.0.1:18482
+  openai: http://127.0.0.1:18483
+  api: http://127.0.0.1:19480
+  web: http://127.0.0.1:15173
+  kafka: 127.0.0.1:19092
+scope:
+  env: e2e
+  tenant_id: 0192f7b2-5c00-7000-8000-000000000001
+workflow_id: 0192f7b2-5c00-7000-8000-000000000002
+account_id: 0192f7b2-5c00-7000-8000-000000000003
+wallet_id: 0192f7b2-5c00-7000-8000-000000000004
+token_env: MARKETPULSE_MOCK_TOKEN
+database_url_env: MARKETPULSE_DATABASE_URL
+mqtt:
+  host: 127.0.0.1
+  port: 18883
+  username_env: MARKETPULSE_MQTT_USERNAME
+  password_env: MARKETPULSE_MQTT_PASSWORD
+  signing_key_env: MARKETPULSE_MQTT_SIGNING_KEY
+log_archive:
+  endpoint: http://127.0.0.1:19000
+  bucket: sigbot-marketpulse-logs
+  region: us-east-1
+  access_key_env: MARKETPULSE_MINIO_ACCESS_KEY
+  secret_key_env: MARKETPULSE_MINIO_SECRET_KEY
+workflow:
+  run_id_env: MARKETPULSE_WORKFLOW_RUN_ID
+  minimum_posts: 1
+deployment:
+  project: sigbot-marketpulse
+  namespace: e2e-sigbot-system
+  tenant_namespace_prefix: e2e-sigbot-t
+  authguard_namespace: e2e-sigbot-authguard-system
+  owner: sigbot-marketpulse-e2e
+  compose:
+  - sigbot
+  - kafka
+  - mock-twitter-api
+  - mock-truthsocial-api
+  - mock-openai-api
+  components:
+  - directory: sigbot
+    release: sigbot
+    images:
+      postgres.image: MARKETPULSE_POSTGRES_IMAGE
+      redis.image: REDIS_IMAGE
+      emqx.image: MARKETPULSE_EMQX_IMAGE
+      minio.image: MARKETPULSE_MINIO_IMAGE
+      prometheus.server.image: PROMETHEUS_IMAGE
+      jaeger.allInOne.image: JAEGER_IMAGE
+      pgvector.image: PGVECTOR_IMAGE
+      timescaledb.image: TIMESCALE_IMAGE
+    values_files:
+    - deploy/sigbot/config/values-override.yaml
+    - .runtime/sigbot-values.yaml
+    catalog_values: true
+    generated_values:
+    - path:
+      - prometheus
+      - server
+      - global
+      file: .runtime/prometheus.yaml
+      format: yaml
+      select:
+      - global
+    - path:
+      - prometheus
+      - serverFiles
+      - prometheus.yml
+      - scrape_configs
+      file: .runtime/prometheus.yaml
+      format: yaml
+      select:
+      - scrape_configs
+  - directory: kafka
+    release: kafka
+    images:
+      image: MARKETPULSE_KAFKA_IMAGE
+    values_files: []
+  - directory: mock-twitter-api
+    release: mock-twitter-api
+    images:
+      image: MARKETPULSE_TWITTER_IMAGE
+    values_files: []
+    build:
+      dockerfile: deploy/mock-twitter-api/Dockerfile
+      context: .
+      args:
+        PYTHON_IMAGE: PYTHON_IMAGE
+  - directory: mock-truthsocial-api
+    release: mock-truthsocial-api
+    images:
+      image: MARKETPULSE_TRUTHSOCIAL_IMAGE
+    values_files: []
+    build:
+      dockerfile: deploy/mock-truthsocial-api/Dockerfile
+      context: .
+      args:
+        PYTHON_IMAGE: PYTHON_IMAGE
+  - directory: mock-openai-api
+    release: mock-openai-api
+    images:
+      image: MARKETPULSE_OPENAI_IMAGE
+    values_files: []
+    build:
+      dockerfile: deploy/mock-openai-api/Dockerfile
+      context: .
+      args:
+        PYTHON_IMAGE: PYTHON_IMAGE
+  image_keys:
+  - WEB_NODE_IMAGE
+  - WEB_RUNTIME_IMAGE
+  - PYTHON_IMAGE
+  - MARKETPULSE_MINIO_IMAGE
+  - MARKETPULSE_POSTGRES_IMAGE
+  - MARKETPULSE_EMQX_IMAGE
+  - MARKETPULSE_KAFKA_IMAGE
+  - PROMETHEUS_IMAGE
+  - JAEGER_IMAGE
+  - E2E_REDIS_IMAGE
+  - PGVECTOR_IMAGE
+  - TIMESCALE_IMAGE
+  - REDIS_IMAGE
+  secret:
+    name: marketpulse-runtime
+    keys:
+      token: MARKETPULSE_MOCK_TOKEN
+      POSTGRES_PASSWORD: MARKETPULSE_POSTGRES_PASSWORD
+      REDIS_PASSWORD: MARKETPULSE_REDIS_PASSWORD
+      POSTGRES_USER: MARKETPULSE_POSTGRES_USER
+      POSTGRES_DB: MARKETPULSE_POSTGRES_DB
+      EMQX_AUTHENTICATION__1__SECRET: MARKETPULSE_MQTT_SIGNING_KEY
+      MINIO_ROOT_USER: MARKETPULSE_MINIO_ACCESS_KEY
+      MINIO_ROOT_PASSWORD: MARKETPULSE_MINIO_SECRET_KEY
+      MQTT_SIGNING_KEY: MARKETPULSE_MQTT_SIGNING_KEY
+      MQTT_PASSWORD: MARKETPULSE_MQTT_PASSWORD
+      MINIO_ACCESS_KEY: MARKETPULSE_MINIO_ACCESS_KEY
+      MINIO_SECRET_KEY: MARKETPULSE_MINIO_SECRET_KEY
+      rootUser: MARKETPULSE_MINIO_ACCESS_KEY
+      rootPassword: MARKETPULSE_MINIO_SECRET_KEY
+      PGVECTOR_PASSWORD: MARKETPULSE_PGVECTOR_PASSWORD
+      TIMESCALEDB_PASSWORD: MARKETPULSE_TIMESCALEDB_PASSWORD
+      PATRONI_SUPERUSER_PASSWORD: MARKETPULSE_TIMESCALEDB_PASSWORD
+      PATRONI_REPLICATION_PASSWORD: MARKETPULSE_TIMESCALEDB_PASSWORD
+      PATRONI_admin_PASSWORD: MARKETPULSE_TIMESCALEDB_PASSWORD
+      ERL_AFLAGS: E2E_EMQX_ERL_AFLAGS
+      GRAFANA_ADMIN_USER: GRAFANA_ADMIN_USER
+      GRAFANA_ADMIN_PASSWORD: GRAFANA_ADMIN_PASSWORD
+  api_port: 19480
+  internal:
+    postgres_host: postgres
+    mqtt_host: emqx
+    archive_endpoint: http://minio:9000
+    otlp_endpoint: http://jaeger:4317
+    endpoints:
+      twitter: http://mock-twitter-api:8080
+      truthsocial: http://mock-truthsocial-api:8080
+      openai: http://mock-openai-api:8080
+      kafka: kafka:9092
+  kubernetes:
+    postgres_service: sigbot-postgres
+    port_forwards:
+    - service: sigbot-postgres
+      port: 15449
+      remote: 5432
+    - service: sigbot-emqx
+      port: 18883
+      remote: 1883
+    - service: sigbot-minio
+      port: 19000
+      remote: 9000
+    - service: kafka
+      port: 19092
+      remote: 9094
+    - service: sigbot-jaeger-query
+      port: 19686
+      remote: 16686
+    - service: sigbot-prometheus
+      port: 19090
+      remote: 9090
+    - service: mock-twitter-api
+      port: 18481
+      remote: 8080
+    - service: mock-truthsocial-api
+      port: 18482
+      remote: 8080
+    - service: mock-openai-api
+      port: 18483
+      remote: 8080
+    - service: sigbot-web
+      port: 15173
+      remote: 8080
+    - service: sigbot-timescaledb
+      port: 15450
+      remote: 5432
+    - service: sigbot-pgvector
+      port: 15451
+      remote: 5432
+    services:
+      postgres: sigbot-postgres
+      redis: sigbot-redis
+      emqx: sigbot-emqx
+      minio: sigbot-minio
+      jaeger: sigbot-jaeger-collector
+      prometheus: sigbot-prometheus
+      jaeger_query: sigbot-jaeger-query
+      timescaledb: sigbot-timescaledb
+      pgvector: sigbot-pgvector
+    workloads:
+      jaeger: sigbot-jaeger
+  local_images:
+  - SIGBOT_IMAGE
+  - SIGBOT_WEB_IMAGE
+  postgres_port: 15449
+  database:
+    service: postgres
+    username: sigbot
+    database: sigbot
+observability:
+  prometheus_url: http://127.0.0.1:19090
+  jaeger_url: http://127.0.0.1:19686
+  otlp_endpoint: http://127.0.0.1:14317
+  service: sigbot
+  scrape_interval_seconds: 2
+  metrics:
+  - query: sum(sigbot_trading_orders_total{status="filled",e2e_run_id="$run_id"})
+    expected_from: filled_orders
+  - query: sum(sigbot_trading_volume{e2e_run_id="$run_id"})
+    expected_from: trading_volume
+    relative_tolerance: 1.0e-12
+  logs:
+    order:
+      message: Order execution committed
+      fields:
+        run_id: $run_id
+        completed: true

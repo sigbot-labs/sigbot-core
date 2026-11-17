@@ -51,6 +51,23 @@ Each pass:
 7. Writes observed ready/restarted state to the same run. Restarts retain
    `run_id` and increment attempt_no.
 
+`services.component.strategy.policy.network` owns Strategy Pod network rules.
+Workflow configuration cannot override them or inherit generic Worker external
+egress. Controller applies NetworkPolicy before Deployment and aborts a Pod
+creation/update if policy application fails. Modes, runtime exceptions and CNI
+requirements are defined by the [Strategy network policy](../../component/strategy/strategy.md#strategy-service-pod-network-policy).
+
+Platform HTTP/A2A API, Controller and Web run in `sigbot-system`. Authguard
+IAM/Gateway uses its own release in `sigbot-authguard-system`. Worker namespaces
+MUST equal `services.platform.controller.workers.namespace_prefix` (default
+`sigbot-t`) plus the complete `tenant_id`. Controller validates this before
+connecting, preparing or deploying, rejecting platform/other-tenant placement.
+Tenant IDs are UUIDs and are neither truncated nor mapped to numeric aliases.
+E2E adds `e2e-`: `e2e-sigbot-system`, `e2e-sigbot-authguard-system` and
+`e2e-sigbot-t<tenant_id>`. Trusted deployment bootstrap pre-provisions namespaces,
+tenant runtime Secrets/ConfigMaps, ServiceAccounts and RoleBindings. Controller
+receives no cluster-wide or namespace-creation permissions.
+
 ## Tenant Middleware
 
 `cluster_info.middleware` allows only `image` and
@@ -104,7 +121,7 @@ create/update/recover/stop cycle. See [development evidence](../../../developmen
 | Service root     | `IController` / `CentralController` | Scheduler and process lifecycle                  |
 | Router           | `WorkerRouter`                      | Select adapter from `cluster_info.provider`      |
 | Runtime provider | `WorkerProvider`                    | Idempotent `prepare/apply/remove`                |
-| Adapter          | `DockerController`                  | Remote containers, volumes, and health           |
+| Adapter          | `E2EDockerDeployer`                  | Remote containers, volumes, and health           |
 | Adapter          | `KubernetesController`              | Remote workloads, services, policies, and health |
 
 ## Invariants

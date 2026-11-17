@@ -9,6 +9,7 @@ use k8s_openapi::api::core::v1::Service;
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use kube::api::DeleteParams;
 use kube::api::ListParams;
+use kube::api::LogParams;
 use kube::api::PostParams;
 use kube::Api;
 use kube::Client;
@@ -47,23 +48,20 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Result<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        ensure!(
-            std::env::var("KUBECONFIG")? == "/etc/rancher/k3s/k3s.yaml",
-            "explicit local k3s configuration required"
-        );
         let config: AppConfigProperties =
             serde_json::from_slice(&std::fs::read(std::env::var("MARKETPULSE_WORKER_CONFIG_PATH")?)?)?;
+        let scope = config.authguard.message_scope()?;
         let namespace = std::env::var("MARKETPULSE_WORKER_NAMESPACE")?;
         ensure!(
-            namespace.starts_with("sigbot-marketpulse-"),
-            "isolated test namespace required"
+            namespace == format!("e2e-sigbot-t{}", scope.tenant_id),
+            "isolated tenant namespace required"
         );
-        let scope = config.authguard.message_scope()?;
         let pool = PgPool::connect(&std::env::var("MARKETPULSE_DATABASE_URL")?).await?;
         let snapshot: Value =
             serde_json::from_slice(&std::fs::read(std::env::var("MARKETPULSE_WORKER_SNAPSHOT_PATH")?)?)?;
         let egress_cidrs: Vec<String> = serde_json::from_str(&std::env::var("MARKETPULSE_WORKER_EGRESS_CIDRS")?)?;
-        let workflow = Uuid::now_v7();
+        let workflow: Uuid = std::env::var("MARKETPULSE_WORKER_WORKFLOW_ID")?.parse()?;
+        ensure!(workflow.get_version_num() == 7, "scoped worker Workflow must be UUIDv7");
         sqlx::query("INSERT INTO workflow_info(id,env,tenant_id,name,dag_config) VALUES($1,$2,$3,'Kubernetes provider acceptance',$4)")
             .bind(workflow).bind(&scope.env).bind(scope.tenant_id).bind(&snapshot["dag_config"]).execute(&pool).await?;
         let run = Uuid::now_v7();
@@ -77,7 +75,11 @@ impl Fixture {
         .bind(&snapshot)
         .execute(&pool)
         .await?;
-        let plans = WorkerPlan::from_snapshot(&scope, workflow, &run, &snapshot)?;
+        let mut plans = WorkerPlan::from_snapshot(&scope, workflow, &run, &snapshot)?;
+        for plan in &mut plans {
+            plan.bind_api(&config.services.platform.api.grpc)?;
+            plan.bind_strategy(config.services.component.strategy.as_ref())?;
+        }
         ensure!(
             plans.len() == 2
                 && plans.iter().any(|plan| plan.module == "strategy")
@@ -202,6 +204,69 @@ impl Fixture {
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     }
+    async fn verify_network_boundaries(&self) -> Result<()> {
+        let targets: Value = serde_json::from_str(&std::env::var("MARKETPULSE_WORKER_NETWORK_TARGETS")?)?;
+        let script = r#"import json,socket,sys
+results=[]
+for target in json.loads(sys.argv[1]):
+    try:
+        with socket.create_connection((target['host'],target['port']), timeout=2):
+            results.append(True)
+    except OSError:
+        results.append(False)
+print(json.dumps(results))
+"#;
+        for module in ["datafeed", "strategy"] {
+            let plan = self
+                .plans
+                .iter()
+                .find(|plan| plan.module == module)
+                .context("network probe worker missing")?;
+            let pods = self
+                .pods()
+                .list(&ListParams::default().labels(&format!("sigbot.io/worker={}", plan.name)))
+                .await?;
+            let pod = pods
+                .items
+                .iter()
+                .find(|pod| pod.metadata.deletion_timestamp.is_none())
+                .context("network probe Pod missing")?;
+            let selected = if module == "datafeed" {
+                json!([targets[3].clone()])
+            } else {
+                targets.clone()
+            };
+            let output = tokio::process::Command::new("kubectl")
+                .args([
+                    "--request-timeout=20s",
+                    "-n",
+                    self.namespace(),
+                    "exec",
+                    pod.metadata.name.as_deref().context("network probe Pod name missing")?,
+                    "--",
+                    "python3",
+                    "-c",
+                    script,
+                    &selected.to_string(),
+                ])
+                .output()
+                .await?;
+            ensure!(output.status.success(), "worker network probe execution failed");
+            let result: Vec<bool> = serde_json::from_slice(&output.stdout)?;
+            let expected = if module == "datafeed" {
+                vec![true]
+            } else {
+                vec![true, true, true, false]
+            };
+            ensure!(
+                result == expected,
+                "{module} CNI connectivity mismatch: {result:?}, expected {expected:?}"
+            );
+        }
+        println!("CNI verified: runtime DB/MQTT/API reachable; external source reachable by Datafeed and blocked for Strategy");
+        Ok(())
+    }
+
     async fn checkpoint(&self) -> Result<(i64, i64)> {
         let strategy = self.plans.iter().find(|plan| plan.module == "strategy").unwrap();
         let row = sqlx::query("SELECT version,COALESCE((state#>>'{state,user,callbacks}')::bigint,0) AS callbacks FROM wf_checkpoint WHERE workflow_id=$1 AND run_id=$2 AND node_id=$3 AND partition_key='decision'")
@@ -228,6 +293,7 @@ impl Fixture {
                 .fetch_one(&self.pool)
                 .await?;
         ensure!(deliveries > 0, "Datafeed must persist an actual source observation");
+        self.verify_network_boundaries().await?;
         let checkpoint = self.checkpoint().await?;
         self.provider = Arc::new(KubernetesController::for_client(
             self.state.clone(),
@@ -255,6 +321,10 @@ impl Fixture {
             &self.run,
             &self.snapshot,
         )?;
+        for plan in &mut self.plans {
+            plan.bind_api(&self.state.config.services.platform.api.grpc)?;
+            plan.bind_strategy(self.state.config.services.component.strategy.as_ref())?;
+        }
         let strategy = self
             .plans
             .iter()
@@ -369,6 +439,21 @@ async fn real_kubernetes_worker_lifecycle_and_scope() -> Result<()> {
                 .list(&ListParams::default().labels(&format!("sigbot.io/worker={}", plan.name)))
                 .await?;
             for pod in pods.items {
+                if let Some(name) = pod.metadata.name.as_deref() {
+                    if let Ok(logs) = fixture
+                        .pods()
+                        .logs(
+                            name,
+                            &LogParams {
+                                tail_lines: Some(80),
+                                ..Default::default()
+                            },
+                        )
+                        .await
+                    {
+                        eprintln!("worker={} pod={} logs:\n{}", plan.name, name, logs);
+                    }
+                }
                 common_telemetry::warn!(
                     "worker={} phase={:?} conditions={:?}",
                     plan.name,

@@ -53,7 +53,7 @@ impl SigbotLoggerStarter {
     pub async fn run(matches: &clap::ArgMatches, verbose: bool) {
         let service = Self::default();
         print_banner(verbose, Self::ASCII_NAME, Some("Logger Service listen on"));
-        let signal_handle = service.management.start().await;
+        let signal_handle = service.management.start_component().await;
 
         Self::start(matches, verbose).await;
 

@@ -35,7 +35,7 @@ use crate::storage::RepositoryContainer;
 use sigbot_types::workflow::workflow::WorkflowInfo;
 use sigbot_utils::httpclients;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::OnceCell;
 
 #[derive(Clone)]
 pub struct SigbotState {
@@ -45,10 +45,30 @@ pub struct SigbotState {
     pub authguard: Arc<crate::context::authguard::AuthguardProvider>,
     pub default_http_client: Arc<reqwest::Client>,
     // The Service module repositories.
-    pub workflow_repo: Arc<Mutex<RepositoryContainer<WorkflowInfo>>>,
+    workflow_repo: Arc<OnceCell<RepositoryContainer<WorkflowInfo>>>,
 }
 
 impl SigbotState {
+    pub async fn workflow_repository(&self) -> anyhow::Result<&RepositoryContainer<WorkflowInfo>> {
+        self.workflow_repo
+            .get_or_try_init(|| async {
+                let storage = &self.config.storage;
+                Ok(RepositoryContainer::new(
+                    if storage.provider == StorageProvider::SQLite {
+                        Some(Box::new(WorkflowSQLiteRepository::new(&storage.sqlite).await?))
+                    } else {
+                        None
+                    },
+                    if storage.provider == StorageProvider::Postgres {
+                        Some(Box::new(WorkflowPostgresRepository::new(&storage.postgres).await?))
+                    } else {
+                        None
+                    },
+                ))
+            })
+            .await
+    }
+
     pub async fn sqlite_pool(&self) -> anyhow::Result<sqlx::SqlitePool> {
         anyhow::ensure!(
             matches!(self.config.storage.provider, StorageProvider::SQLite),
@@ -74,28 +94,6 @@ impl SigbotState {
         // Build tooling http client.
         let http_client = httpclients::build_default();
 
-        let db_config = &config.storage;
-        // --- The Service module repositories. ---
-
-        let workflow_repo = RepositoryContainer::new(
-            match db_config.provider {
-                StorageProvider::SQLite => Some(Box::new(
-                    WorkflowSQLiteRepository::new(&db_config.sqlite).await.unwrap(),
-                )),
-                _ => None,
-            },
-            match db_config.provider {
-                StorageProvider::Postgres => Some(Box::new(
-                    WorkflowPostgresRepository::new(&db_config.postgres).await.unwrap(),
-                )),
-                _ => None,
-            },
-        );
-
-        // Build DI container.
-        // let mut di_container = syrette::DIContainer::new();
-        // di_container.bind::<dyn IUserHandler>().to::<UserHandler>()?;
-
         SigbotState {
             // Notice: Arc object clone only increments the reference counter, and does not copy the actual data block.
             config: config.clone(),
@@ -108,7 +106,7 @@ impl SigbotState {
             ),
             default_http_client: Arc::new(http_client),
             // The Application repositories.
-            workflow_repo: Arc::new(Mutex::new(workflow_repo)),
+            workflow_repo: Arc::new(OnceCell::new()),
         }
     }
 }

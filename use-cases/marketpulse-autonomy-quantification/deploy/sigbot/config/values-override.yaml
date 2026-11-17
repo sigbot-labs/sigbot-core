@@ -1,0 +1,131 @@
+fullnameOverride: sigbot
+global:
+  systemNamespace: e2e-sigbot-system
+  authguardNamespace: e2e-sigbot-authguard-system
+middleware:
+  postgres:
+    enabled: true
+  redis:
+    enabled: true
+  minio:
+    enabled: true
+  prometheus:
+    enabled: true
+  emqx:
+    enabled: true
+    username: marketpulse
+  jaeger:
+    enabled: true
+secrets:
+  existingSecret: marketpulse-runtime
+  workerExistingSecret: marketpulse-runtime
+sigbot:
+  api:
+    gateway:
+      namespace: e2e-sigbot-authguard-system
+    protocols:
+      a2a:
+        enabled: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  controller:
+    workerNamespacePrefix: e2e-sigbot-t
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+postgres:
+  auth:
+    existingSecret: marketpulse-runtime
+  primary:
+    persistence:
+      enabled: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+redis:
+  auth:
+    existingSecret: marketpulse-runtime
+  replicaCount: 3
+  clusterReplicaCount: 0
+  persistence:
+    enabled: true
+    size: 128Mi
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 300m
+      memory: 128Mi
+emqx:
+  replicaCount: 1
+  envFromSecret: marketpulse-runtime-emqx
+  persistence:
+    enabled: false
+minio:
+  existingSecret: marketpulse-runtime-minio
+  persistence:
+    enabled: false
+prometheus:
+  server:
+    persistentVolume:
+      enabled: false
+  configmapReload:
+    prometheus:
+      enabled: false
+grafana:
+  enabled: false
+pgvector:
+  auth:
+    existingSecret: marketpulse-runtime
+  primary:
+    persistence:
+      enabled: false
+      mountPath: /var/lib/postgresql/data
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+timescaledb:
+  secrets:
+    credentialsSecretName: marketpulse-runtime-timescaledb
+  persistentVolumes:
+    data:
+      enabled: false
+    wal:
+      enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  patroni:
+    postgresql:
+      pg_hba:
+      - host all all 127.0.0.1/32 md5
+      - host all all ::1/128 md5
+      - local     all             postgres                              peer
+      - local     all             all                                   md5
+      - hostnossl all,replication all                all                reject
+      - hostssl   all             all                127.0.0.1/32       md5
+      - hostssl   all             all                ::1/128            md5
+      - hostssl   replication     standby            all                md5
+      - hostssl   all             all                all                md5

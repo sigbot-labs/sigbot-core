@@ -22,6 +22,7 @@
 pub mod postgres;
 #[macro_use]
 pub mod sqlite;
+pub mod migration;
 mod parameters;
 mod storage;
 

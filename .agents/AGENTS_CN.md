@@ -14,7 +14,7 @@
 
 ```text
 <src-dir-as-(rust|java|typescript)-source-root>|<pkg-dir-as-golang-source-root>|<app-dir-as-python-source-root>/
-    ├── [adapters/{rust/,golang/,python/,java/}]  # 多语言客户端 SDK 库。
+    ├── [sdk/{rust/,golang/,python/,java/}]  # 多语言客户端 SDK 库(如何需要, 否则删除这个目录)。
     ├── common/<src|pkg|app>/{[audit-log/,error/,macro/,mem-prof,pprof/,telemetry/],...}
     ├── utils/<src|pkg|app>/
     ├── types/<src|pkg|app>/
@@ -188,10 +188,10 @@ cache/
 | `parent_span_id` | 仅引用父 Span，非业务 ID | 同左 |
 | 共同规则 | Run/Trace 无固定层级；重试保持 `run_id`、递增 `attempt_no`、创建新 Span | 同左 |
 
-## 7. 多语言客户端 SDK
+## 7. 多语言客户端 SDK (如果需要, 否则删除)
 
 ```text
-src/adapters/
+src/sdk/
 ├── config/config.(go|rs|py|ts)
 ├── model/{base,<domain-a>,<domain-b>}
 ├── <domain-a>/{<domain-a>,[ecosystem]}
@@ -221,7 +221,7 @@ src/adapters/
 ```text
 helm/<chart>/
 ├── {Chart.yaml,values.yaml}
-├── bootstrap/{common,<provider>-secrets-setup,*.env.example}
+├── bootstrap/{common,setup-secret-<provider>.sh,*.env.example}
 └── templates/{_helpers.tpl,platform/,gateway/,web/,<module>/}
 ```
 

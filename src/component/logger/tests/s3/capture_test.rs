@@ -42,11 +42,10 @@ impl Fixture {
             max_buffer_bytes: 1_048_576,
             bucket: "sigbot-marketpulse-logs".into(),
             endpoint: if real {
-                "http://127.0.0.1:19000"
+                std::env::var("MARKETPULSE_LOG_ARCHIVE_ENDPOINT").expect("real log archive endpoint required")
             } else {
-                "http://127.0.0.1:1"
-            }
-            .into(),
+                "http://127.0.0.1:1".into()
+            },
             region: "us-east-1".into(),
             allow_http: true,
             access_key_secret: if real {

@@ -14,35 +14,46 @@ AI 永远不直接下单。市场无法判断、置信度过低、评估已过�
 
 ## 系统模型
 
-```mermaid
-flowchart LR
-    Clients[客户端 / Researcher] --> API[SigbotHttpStarter]
-    API --> CoreDB[(核心控制面 DB)]
-    Controller[SigbotControllerStarter] --> CoreDB
+逻辑图将 UI 管理、Authguard、Sigbot 服务、外部 Provider 与 Agentvault 划为独立区域。
+Envoy Gateway 统一路由所有受保护的 HTTP、A2A 和外部 MCP 请求；Authguard 统一负责
+身份认证与授权。
 
-    Sources[市场 / 新闻源] --> Datafeed[租户级 SigbotDatafeedStarter]
-    Controller -. 逻辑 Binding .-> Datafeed
-    Controller -. Strategy-scoped Runtime .-> Evaluator[SigbotEvaluatorStarter]
-    Controller -. Strategy-scoped Runtime .-> Strategy[SigbotStrategyRunner]
+![Sigbot 逻辑架构：控制区与编号的 Workflow、支付调用流程](assets/sigbot-logical-architecture.svg)
 
-    Datafeed -->|DatafeedEvent| Evaluator
-    Datafeed -->|DatafeedEvent| Strategy
-    Evaluator -->|HyperparametersUpdate| Strategy
-    Wallet[SigbotWalletServer] -->|版本化组合载荷| Strategy
-    Strategy -->|Effects.intents| Order[SigbotOrderServer]
-    Order --> Exchange[IExchange]
-    Exchange -->|执行事实| Order
-    Order -->|ExecutionFact / OrderStatusFact| Wallet
-    Order -->|版本化导出请求| Exporter[SigbotExporterServer]
-    Order -. Notification Event .-> Notifier[SigbotNotifier]
-    Wallet -. Notification Event .-> Notifier
+物理图展示平台 Namespace、隔离的远程 Docker/Kubernetes Worker、由 mcpfather 独立
+生成的 MCP 部署，以及私有存储和运维边界。数据库访问目标为仅 API Server 连接
+PostgreSQL/TimescaleDB/pgvector，Controller 和九组件通过内部 gRPC 执行同步领域操作，
+组件间消息通过 MQTT。当前仅 Datafeed ingress/relay 接入 gRPC，其余直连尚待迁移，
+详见[首个完整用例审查](../development/handover.md)。
 
-    Order --> OrderDB[(ord_* 表领域)]
-    Wallet --> WalletDB[(wlt_* 表领域)]
+![Sigbot 物理架构：部署、存储与网络边界](assets/sigbot—physical-architecture.svg)
 
-    Backtest[SigbotBacktestServer] -. 同一套契约 .-> Strategy
-    Backtest -. 模拟 Adapter .-> Exchange
-```
+逻辑图从上向下阅读，两张图使用相同的数字步骤：
+
+- **1–3：登录与创建租户。** Envoy Gateway 将登录、租户管理请求路由到 Authguard；
+  身份、成员关系和权限归 Authguard 管理。
+- **4–7：配置与部署。** 在 Sigbot 绑定租户，注册 Deploy Cluster 和 Provider 连接，
+  配置策略与 Workflow。启动时冻结 Run Snapshot；Controller 领取 Run、选择 Worker、
+  准备中间件，再按配置部署九类组件中的 Workflow 节点，先启动消费者，再启动 Datafeed。
+- **8–13：摄取与评估。** Datafeed 归一化市场行情、新闻等输入；Evaluator 通过 RAG
+  检索可信历史案例，调用 LLM 分析并发布受约束的超参数。Strategy 将超参数、行情窗口与
+  版本化组合状态一起计算，LLM 不直接下单。
+- **14–19：执行与记账。** Order 校验交易意图，向 Wallet 预占资金，再调用交易所并对账。
+  Wallet 依据权威资金事实记账；Notifier 和 Exporter 分别投递通知、导出执行记录。
+
+**20–26** 为回测、日志及付费服务的可选支线，不表示每笔交易结束后都要依次执行。
+相同数字表示同一步骤的分支；双向箭头包含响应。缩略语统一在各图底部解释。
+
+Twitter/X、TruthSocial、Binance 用于说明数据源边界；CoinMarketCap 为目标 Adapter。
+RAG 只能使用决策事件水位之前已可获得的证据。生产语料验证和检索质量仍需验收，详见
+[Evaluator](component/evaluator/evaluator_CN.md)。
+
+**拟集成的支付边界：** Sigbot A2A Server 和独立生成的 MCP Server 分别内嵌
+Agentvault Payee SDK，在交付前完成收款；出站 A2A/MCP 数据源客户端内嵌 Payer SDK，
+处理支付 Challenge、授权付款并重试。SDK 是各自宿主中的库；Agentvault 独立负责支付
+授权、托管、审批、结算与支付账本，Workflow、交易、组合记账和交付仍归 Sigbot。
+本仓库尚未实现支付 SDK 接入。MCP 部署及其经过 Gateway 授权的上游调用遵循
+[mcpfather 集成契约](platform/api/api_CN.md#mcp)。
 
 平台面核心服务是 API、Controller 与 Web：HTTP/A2A API 负责租户绑定、Workflow、Worker
 连接等配置的 CRUD；Controller 负责租户级九个组件的启动、更新、停止与健康恢复。
@@ -298,18 +309,20 @@ Migration Runner 以 PostgreSQL advisory transaction lock、SQLite `BEGIN IMMEDI
 旧校验和数据库需要单独升级/导入方案，不隐式在线 DROP/ALTER，也不兼容旧格式。
 Schema Owner 执行迁移；应用账户仅有 DML，不能有 Schema、Trigger 或 Superuser 权限。
 操作见[数据库迁移](../development/build-and-test.md#database-migrations)。PostgreSQL 是分布式
-验收基准，SQLite 用于本地单进程开发。控制面 PostgreSQL 可含 TimescaleDB/pgvector；
+验收基准，SQLite 用于本地单进程开发。普通业务 PostgreSQL、TimescaleDB、pgvector 为三种独立中间件，分别部署、连接和初始化；
 租户数据面实例由 scoped `cluster_info` 独立声明，不隐式共享写入职责。
 
 <a id="deployment-contracts"></a>
 
 ## 部署与 Bootstrap 契约
 
-Helm 只有一套 `global/sigbot/middleware/secrets` Values，模板按 `api/controller/web/platform/middleware/gateway/observability` 分域。ConfigMap 与 Secret 分离，Deployment 带配置校验和。Middleware Wrapper 向内置官方 Authguard 1.0.2 Chart 传值，Chart.lock 由 Helm 维护。Authguard 默认启用，独立拥有 IAM PostgreSQL/Redis 凭据和 Bootstrap；Sigbot 控制面、IAM、租户数据面存储分离。控制面 PostgreSQL 镜像包含 TimescaleDB/pgvector，扩展初始化作用于新建数据库。
+Helm 的应用模板按 `std-api/a2a-api/controller` 分域，九组件由 Controller 动态创建。中间件以标准子依赖归档直接存放在 `charts/`，不设置 Wrapper Chart。普通业务库使用 Bitnami PostgreSQL Chart 及默认镜像；TimescaleDB 使用 Timescale 官方 Chart/镜像；pgvector 使用官方 pgvector 镜像和独立 PostgreSQL Chart 实例。三者具有独立地址、凭据和数据卷，平台和租户均不得隐式合并。Redis Cluster 采用 CloudPirates 上游 Chart 和 Redis 官方镜像；控制器与平台共享恢复程序，调用官方 redis-cli 创建及重新连接集群，禁止通过重置节点 ID、槽位或数据来伪造恢复。扩展初始化分别加载 `migration/20261031000000/postgres/init.timescaledb.sql` 和 `init.vector.sql`；普通业务迁移不安装这两种扩展。ConfigMap 与 Secret 分离，Deployment 带配置校验和。Authguard 默认启用并独立部署在 IAM namespace，拥有独立 PostgreSQL/Redis 凭据和 Bootstrap。
 
-`setup-secret.sh` 及 Kubernetes/AWS/GCP/Vault 同族脚本校验 `sigbot-secrets.env.example` 的唯一 Canonical Payload 后同步目标 Secret，失败必须中止安装。同一 PostgreSQL/Redis 凭据值映射到中间件启动与中央强类型配置，Values 只存引用；Runtime Secret 轮换需递增 `secrets.revision`。平台工作负载启动前通过迁移 InitContainer 应用基线；Controller 按各 Cluster 记录选择 Provider，不设置全局 Docker/Kubernetes 开关。
+`setup-secret-common.sh` 及 Kubernetes/AWS/GCP/Vault 同族脚本校验 `sigbot-secret.env.example` 的唯一 Canonical Payload 后同步目标 Secret，失败必须中止安装。同一 PostgreSQL/Redis 凭据值映射到中间件启动与中央强类型配置，Values 只存引用；Runtime Secret 轮换需递增 `secrets.revision`。平台工作负载启动前通过迁移 InitContainer 应用基线；Controller 按各 Cluster 记录选择 Provider，不设置全局 Docker/Kubernetes 开关。
 
 一套 Grafana 模板生成 Controller 加九组件仪表盘；ServiceMonitor/Sidecar Discovery 显式启用，动态 Pod 暴露私有管理端口和 Scrape Annotation。部署命令见[部署手册](../runbooks/deployment_CN.md)，执行证据归[开发交接](../development/handover.md#acceptance)。
+
+Strategy 用户代码通过 PyO3 内嵌在 Rust 服务中，使用宿主控制的 builtins/import 白名单及消息输入，只负责计算并返回 Effects。外部行情/新闻数据接入必须扩展 Datafeed source/provider，策略代码不能直接使用网络、文件或进程 API。详见 [Strategy 能力契约](component/strategy/strategy_CN.md#python-执行与能力边界)。
 
 ## 实现对齐
 
@@ -319,7 +332,7 @@ Helm 只有一套 `global/sigbot/middleware/secrets` Values，模板按 `api/con
 | Controller           | 独立协调九类组件及 Docker/Kubernetes 上强类型 Redis/pgvector/TimescaleDB/EMQX                           | 最新四中间件 Reconciler 已有 Manifest/编译测试，但尚未完成一次新的真实集群全生命周期复验 |
 | Datafeed             | 已有 REST/MCP/A2A 社交摄取、政策 RSS、持久历史、LATEST/AS_OF 快照与 Binance/Hyperliquid 公共行情        | 完整清算热力图、借贷/资金费率/持仓比和更多交易所仍未完成                                 |
 | Evaluator            | 已消费 Feed、调用有界 LLM、分离事实/推断、保存案例并发布版本化五态 Snapshot                             | 真实模型质量/校准与生产 pgvector 记忆质量未验收                                          |
-| Strategy Runner      | 已实现事务 State 草稿、串行回调、类型化 Effects、查询/服务结果、沙箱、Checkpoint 与只发布 Signal        | Redis 热缓存、通用分布式增量/模型分片未实现                                              |
+| Strategy Runner      | 已实现事务 State 草稿、串行回调、类型化 Effects、查询/服务结果、内嵌能力限制、Checkpoint 与只发布 Signal        | Redis 热缓存、通用分布式增量/模型分片未实现                                              |
 | Order 与 Wallet      | 已实现预占先行、硬风控、Prepared Submission、未知结果对账、不可变执行、平衡账本/投影和事务 Inbox/Outbox | 实盘结算、长期对账、公司行动/保证金和真实跨所补偿未验收                                  |
 | Backtest             | 已实现冻结历史、虚拟时钟、回放屏障、确定性撮合/费用、挂单与隔离回放                                     | 深度队列、真实部分流动性/延迟及全部模型分片等价不在当前模拟器范围                        |
 | Notifier 与 Exporter | 站内/Email/Telegram 状态及 Kafka/Google Sheets Sink 已有类型化请求、Checkpoint、重试和幂等边界          | 真实 SMTP/Telegram/Sheets 凭据与 Kafka 多 Broker 故障切换未验收                          |

@@ -25,6 +25,7 @@ use tracing_subscriber::layer::SubscriberExt;
 
 pub mod logging;
 pub mod metrics;
+pub mod order_metrics;
 pub mod otel;
 
 pub async fn init() {

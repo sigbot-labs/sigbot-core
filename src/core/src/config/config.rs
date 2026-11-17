@@ -476,6 +476,15 @@ impl AppConfig {
 
     pub fn validate(self) -> Result<AppConfig, anyhow::Error> {
         self.inner.validate()?;
+        self.services.platform.api.grpc.validate()?;
+        self.services
+            .platform
+            .controller
+            .workers
+            .namespace_for(sigbot_types::Uuid::nil())?;
+        if let Some(strategy) = &self.services.component.strategy {
+            strategy.policy.network.validate()?;
+        }
         Ok(self)
     }
 }
@@ -601,7 +610,24 @@ impl ConfigLoader {
     }
 
     fn normalize_environment(mut value: serde_json::Value) -> Result<serde_json::Value> {
-        for (path, empty_allowed) in [("/cache/redis/nodes", false), ("/authguard/oauth/scopes", true)] {
+        // Flattened PostgreSQL options deserialize through Serde's buffered
+        // values, so normalize these typed flags before merging the sources.
+        for path in ["/storage/postgres/use_ssl", "/llm/vecdb/pg_vector/use_ssl"] {
+            if let Some(flag) = value.pointer_mut(path) {
+                if let Some(text) = flag.as_str() {
+                    *flag = serde_json::Value::Bool(
+                        text.parse()
+                            .map_err(|_| anyhow::anyhow!("{path} must be true or false"))?,
+                    );
+                }
+            }
+        }
+        for (path, empty_allowed) in [
+            ("/cache/redis/nodes", false),
+            ("/authguard/oauth/scopes", true),
+            ("/services/component/strategy/policy/network/allowed", true),
+            ("/services/component/strategy/policy/network/denied", true),
+        ] {
             if let Some(nodes) = value.pointer_mut(path) {
                 let text = nodes
                     .as_str()

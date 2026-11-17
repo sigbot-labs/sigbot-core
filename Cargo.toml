@@ -17,6 +17,7 @@ members = [
     "src/controller",
     "src/api/a2a",
     "src/api/http",
+    "src/api/grpc",
     "src/component/backtest",
     "src/component/datafeed",
     "src/component/evaluator",
@@ -85,9 +86,11 @@ sigbot-exporter = { path = "src/component/exporter" }
 sigbot-evaluator = { path = "src/component/evaluator" }
 sigbot-a2a = { path = "src/api/a2a" }
 sigbot-http = { path = "src/api/http" }
+sigbot-grpc = { path = "src/api/grpc" }
 
 # Lang libs
 regex = "1.11.1"
+ipnet = "2.11"
 chrono = { version = "0.4.40", features = ["serde"] }
 uuid = { version = "1.9.1", features = ["serde", "v7"] }
 thiserror = "2.0.12"

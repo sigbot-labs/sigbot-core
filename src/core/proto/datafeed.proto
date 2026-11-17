@@ -1,0 +1,22 @@
+syntax = "proto3";
+package sigbot.internal.v1;
+
+// Domain payloads use the existing versioned DurableMessage and DatafeedEvent
+// contracts. No SQL, connection credentials, or remote transaction handles.
+service Datafeed {
+  rpc Ingest(EventRequest) returns (EventResponse);
+  // One row remains owned by the API until the component confirms MQTT PUBACK.
+  // Disconnect or timeout rolls the claim back for redelivery.
+  rpc Relay(stream RelayRequest) returns (stream RelayResponse);
+}
+message EventRequest { bytes message_json = 1; }
+message EventResponse { bytes event_json = 1; }
+message RelayRequest {
+  bytes message_json = 1; // Identity on the first frame only.
+  bool delivered = 2;    // Broker confirmation for the preceding frame.
+}
+message RelayResponse {
+  string topic = 1;
+  bytes envelope_json = 2;
+  bool idle = 3;
+}

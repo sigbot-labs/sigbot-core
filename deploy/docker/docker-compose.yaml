@@ -1,69 +1,101 @@
-x-platform-environment: &platform-environment
+# Production services; optional middleware profiles are enabled in .env.example.
+x-platform-environment:
   SIGBOT_CFG_PATH: /app/config/sigbot.yaml
+  SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://api:9092
   SIGBOT__MGMT__HOST: 0.0.0.0
   SIGBOT__MGMT__PORT: '9091'
   SIGBOT__STORAGE__PROVIDER: Postgres
-  SIGBOT__STORAGE__POSTGRES__HOST: storage
-  SIGBOT__STORAGE__POSTGRES__USERNAME: sigbot
-  SIGBOT__STORAGE__POSTGRES__DATABASE: sigbot
+  SIGBOT__STORAGE__POSTGRES__HOST: ${POSTGRES_HOST:-storage}
+  SIGBOT__STORAGE__POSTGRES__USERNAME: ${POSTGRES_USER:-sigbot}
+  SIGBOT__STORAGE__POSTGRES__DATABASE: ${POSTGRES_DB:-sigbot}
   SIGBOT__STORAGE__POSTGRES__PASSWORD: ${POSTGRES_PASSWORD:?required}
   SIGBOT__CACHE__PROVIDER: Redis
-  SIGBOT__CACHE__REDIS__NODES: redis://redis:6379
+  SIGBOT__CACHE__REDIS__NODES: ${REDIS_URL:-redis://redis:6379}
   SIGBOT__CACHE__REDIS__PASSWORD: ${REDIS_PASSWORD:?required}
+  SIGBOT__MGMT__OTEL__ENABLED: ${OTEL_ENABLED:-true}
+  SIGBOT__MGMT__OTEL__ENDPOINT: ${OTLP_ENDPOINT:-http://jaeger:4317}
+  SIGBOT__SERVICES__COMPONENT__MESSAGER__PROVIDER: MQTT
+  SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_SERVER: ${MQTT_HOST:-emqx}
+  SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_PORT: ${MQTT_PORT:-1883}
+  SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_USERNAME: ${MQTT_USERNAME:-sigbot}
+  SIGBOT__SECRETS__VALUES__MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?required}
+  SIGBOT__SECRETS__VALUES__MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?required}
   SIGBOT__SECRETS__VALUES__MQTT_PASSWORD: ${MQTT_PASSWORD:?required}
   SIGBOT__AUTHGUARD__SERVICE_ENV: ${SIGBOT_SERVICE_ENV:-dev}
   SIGBOT__AUTHGUARD__SERVICE_TENANT_ID: ${SIGBOT_TENANT_ID:-018f0000-0000-7000-8000-000000000001}
 services:
   storage:
+    profiles:
+    - postgres
     image: ${POSTGRES_IMAGE:?select images using make docker-up}
     environment:
-      POSTGRES_USER: sigbot
-      POSTGRES_DB: sigbot
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
-      PGDATA: /home/postgres/pgdata/data/pgdata
-      TIMESCALEDB_TELEMETRY: 'off'
-      TS_TUNE_MEMORY: 1GB
-      TS_TUNE_NUM_CPUS: '1'
-      TS_TUNE_MAX_CONNS: '120'
+      POSTGRESQL_USERNAME: ${POSTGRES_USER:-sigbot}
+      POSTGRESQL_DATABASE: ${POSTGRES_DB:-sigbot}
+      POSTGRESQL_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      POSTGRESQL_POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?required}
     volumes:
-      - storage-v2:/home/postgres/pgdata/data
-      - ../helm/sigbot/bootstrap/postgres-extensions.sql:/docker-entrypoint-initdb.d/20-extensions.sql:ro
-    networks: [default, worker]
+    - business-postgres-v1:/bitnami/postgresql
+    networks:
+    - default
+    - worker
     mem_limit: 1g
     cpus: '1'
     healthcheck:
-      test: [CMD, pg_isready, -U, sigbot, -d, sigbot]
+      test:
+      - CMD-SHELL
+      - pg_isready -h 127.0.0.1 -U "$${POSTGRESQL_USERNAME}" -d "$${POSTGRESQL_DATABASE}"
       interval: 5s
       retries: 30
   migrate:
     image: ${SIGBOT_IMAGE:?select images using make docker-up}
-    entrypoint: [python3, /app/migration/migrate.py, --provider, postgres]
+    entrypoint:
+    - /usr/local/bin/sigbot
+    - migrate
+    - --config
+    - /app/config/sigbot.yaml
     environment:
-      PGHOST: storage
-      PGUSER: sigbot
-      PGDATABASE: sigbot
-      PGPASSWORD: ${POSTGRES_PASSWORD:?required}
+      SIGBOT__STORAGE__PROVIDER: Postgres
+      SIGBOT__STORAGE__POSTGRES__HOST: ${POSTGRES_HOST:-storage}
+      SIGBOT__STORAGE__POSTGRES__USERNAME: ${POSTGRES_USER:-sigbot}
+      SIGBOT__STORAGE__POSTGRES__DATABASE: ${POSTGRES_DB:-sigbot}
+      SIGBOT__STORAGE__POSTGRES__PASSWORD: ${POSTGRES_PASSWORD:?required}
     depends_on:
-      storage: {condition: service_healthy}
+      storage:
+        condition: service_healthy
+        required: false
     mem_limit: 256m
     cpus: '0.5'
   redis:
-    image: ${REDIS_IMAGE:?select images using make docker-up}
+    profiles:
+    - redis
+    image: ${PLATFORM_REDIS_IMAGE:-redis:8-alpine}
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
-    command: [sh, -c, 'exec redis-server --appendonly yes --requirepass "$${REDIS_PASSWORD}"']
-    volumes: [redis-data:/data]
-    networks: [default, worker]
+    command:
+    - sh
+    - -c
+    - exec redis-server --appendonly yes --requirepass "$${REDIS_PASSWORD}"
+    volumes:
+    - redis-data:/data
+    networks:
+    - default
+    - worker
     mem_limit: 512m
     cpus: '0.5'
     healthcheck:
-      test: [CMD, redis-cli, ping]
+      test:
+      - CMD
+      - redis-cli
+      - ping
       interval: 5s
       retries: 20
   emqx:
+    profiles:
+    - emqx
     image: ${EMQX_IMAGE:?select images using make docker-up}
     environment:
+      ERL_AFLAGS: ${EMQX_ERL_AFLAGS:-}
       EMQX_DURABLE_SESSIONS__ENABLE: 'true'
       EMQX_DURABLE_SESSIONS__MESSAGE_RETENTION_PERIOD: 7d
       EMQX_MQTT__SESSION_EXPIRY_INTERVAL: 7d
@@ -74,85 +106,188 @@ services:
       EMQX_AUTHENTICATION__1__SECRET: ${MQTT_SIGNING_KEY:?required}
       EMQX_AUTHENTICATION__1__VERIFY_CLAIMS: '{"username":"$${username}"}'
       EMQX_AUTHORIZATION__NO_MATCH: deny
-    volumes: [emqx-data:/opt/emqx/data]
-    networks: [default, worker]
+    healthcheck:
+      test:
+      - CMD
+      - emqx
+      - ctl
+      - status
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    volumes:
+    - emqx-data:/opt/emqx/data
+    networks:
+    - default
+    - worker
     mem_limit: 512m
     cpus: '1'
   minio:
+    profiles:
+    - minio
     image: ${MINIO_IMAGE:?select images using make docker-up}
     command: server /data
     environment:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?required}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?required}
-    volumes: [logs-data:/data]
-    networks: [default, worker]
+    volumes:
+    - logs-data:/data
+    networks:
+    - default
+    - worker
     mem_limit: 512m
     cpus: '0.5'
   api:
     image: ${SIGBOT_IMAGE:?select images using make docker-up}
-    command: [api, --config, /app/config/sigbot.yaml]
+    command:
+    - api
+    - --config
+    - /app/config/sigbot.yaml
     env_file: ${SIGBOT_ENV_FILE:-.env}
     environment:
       SIGBOT_CFG_PATH: /app/config/sigbot.yaml
-      SIGBOT__SERVER__HOST: 0.0.0.0
-      SIGBOT__SERVER__PORT: '9000'
+      SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://api:9092
       SIGBOT__MGMT__HOST: 0.0.0.0
       SIGBOT__MGMT__PORT: '9091'
       SIGBOT__STORAGE__PROVIDER: Postgres
-      SIGBOT__STORAGE__POSTGRES__HOST: storage
-      SIGBOT__STORAGE__POSTGRES__USERNAME: sigbot
-      SIGBOT__STORAGE__POSTGRES__DATABASE: sigbot
+      SIGBOT__STORAGE__POSTGRES__HOST: ${POSTGRES_HOST:-storage}
+      SIGBOT__STORAGE__POSTGRES__USERNAME: ${POSTGRES_USER:-sigbot}
+      SIGBOT__STORAGE__POSTGRES__DATABASE: ${POSTGRES_DB:-sigbot}
       SIGBOT__STORAGE__POSTGRES__PASSWORD: ${POSTGRES_PASSWORD:?required}
       SIGBOT__CACHE__PROVIDER: Redis
-      SIGBOT__CACHE__REDIS__NODES: redis://redis:6379
+      SIGBOT__CACHE__REDIS__NODES: ${REDIS_URL:-redis://redis:6379}
       SIGBOT__CACHE__REDIS__PASSWORD: ${REDIS_PASSWORD:?required}
-      SIGBOT__SERVICES__CONTROLLER__IMAGES__SIGBOT: ${SIGBOT_IMAGE:?select images using make docker-up}
-      SIGBOT__LLM__VECDB__PG_VECTOR__HOST: storage
-      SIGBOT__LLM__VECDB__PG_VECTOR__DATABASE: sigbot
-      SIGBOT__LLM__VECDB__PG_VECTOR__USERNAME: sigbot
-      SIGBOT__LLM__VECDB__PG_VECTOR__PASSWORD: ${POSTGRES_PASSWORD:?required}
-    volumes: [runtime-data:/var/lib/sigbot]
-    ports: ['127.0.0.1:${API_PORT:-9000}:9000']
+      SIGBOT__MGMT__OTEL__ENABLED: ${OTEL_ENABLED:-true}
+      SIGBOT__MGMT__OTEL__ENDPOINT: ${OTLP_ENDPOINT:-http://jaeger:4317}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROVIDER: MQTT
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_SERVER: ${MQTT_HOST:-emqx}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_PORT: ${MQTT_PORT:-1883}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_USERNAME: ${MQTT_USERNAME:-sigbot}
+      SIGBOT__SECRETS__VALUES__MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?required}
+      SIGBOT__SECRETS__VALUES__MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?required}
+      SIGBOT__SECRETS__VALUES__MQTT_PASSWORD: ${MQTT_PASSWORD:?required}
+      SIGBOT__AUTHGUARD__SERVICE_ENV: ${SIGBOT_SERVICE_ENV:-dev}
+      SIGBOT__AUTHGUARD__SERVICE_TENANT_ID: ${SIGBOT_TENANT_ID:-018f0000-0000-7000-8000-000000000001}
+      SIGBOT__SERVICES__PLATFORM__API__GRPC__BIND_ADDRESS: 0.0.0.0:9092
+      SIGBOT__SERVER__HOST: 0.0.0.0
+      SIGBOT__SERVER__PORT: '9000'
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_CLIENT_ID: sigbot-api-${SIGBOT_TENANT_ID:-1}
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__IMAGES__SIGBOT: ${SIGBOT_IMAGE:?select
+        images using make docker-up}
+      SIGBOT__LLM__VECDB__PG_VECTOR__HOST: ${PGVECTOR_HOST:-pgvector}
+      SIGBOT__LLM__VECDB__PG_VECTOR__DATABASE: ${PGVECTOR_DATABASE:-sigbot}
+      SIGBOT__LLM__VECDB__PG_VECTOR__USERNAME: ${PGVECTOR_USERNAME:-sigbot}
+      SIGBOT__LLM__VECDB__PG_VECTOR__PASSWORD: ${PGVECTOR_PASSWORD:?required}
+    networks:
+    - default
+    - worker
+    volumes:
+    - runtime-data:/var/lib/sigbot
+    ports:
+    - 127.0.0.1:${API_PORT:-9000}:9000
     depends_on:
-      migrate: {condition: service_completed_successfully}
-      redis: {condition: service_healthy}
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+        required: false
     mem_limit: 2g
     cpus: '2'
     pids_limit: 256
     init: true
   a2a:
-    profiles: [protocols]
+    profiles:
+    - protocols
     image: ${SIGBOT_IMAGE:?select images using make docker-up}
-    command: [a2a, --config, /app/config/sigbot.yaml]
+    command:
+    - a2a
+    - --config
+    - /app/config/sigbot.yaml
     env_file: ${SIGBOT_ENV_FILE:-.env}
     environment:
-      <<: *platform-environment
+      SIGBOT_CFG_PATH: /app/config/sigbot.yaml
+      SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://api:9092
+      SIGBOT__MGMT__HOST: 0.0.0.0
+      SIGBOT__MGMT__PORT: '9091'
+      SIGBOT__STORAGE__PROVIDER: Postgres
+      SIGBOT__STORAGE__POSTGRES__HOST: ${POSTGRES_HOST:-storage}
+      SIGBOT__STORAGE__POSTGRES__USERNAME: ${POSTGRES_USER:-sigbot}
+      SIGBOT__STORAGE__POSTGRES__DATABASE: ${POSTGRES_DB:-sigbot}
+      SIGBOT__STORAGE__POSTGRES__PASSWORD: ${POSTGRES_PASSWORD:?required}
+      SIGBOT__CACHE__PROVIDER: Redis
+      SIGBOT__CACHE__REDIS__NODES: ${REDIS_URL:-redis://redis:6379}
+      SIGBOT__CACHE__REDIS__PASSWORD: ${REDIS_PASSWORD:?required}
+      SIGBOT__MGMT__OTEL__ENABLED: ${OTEL_ENABLED:-true}
+      SIGBOT__MGMT__OTEL__ENDPOINT: ${OTLP_ENDPOINT:-http://jaeger:4317}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROVIDER: MQTT
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_SERVER: ${MQTT_HOST:-emqx}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_PORT: ${MQTT_PORT:-1883}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_USERNAME: ${MQTT_USERNAME:-sigbot}
+      SIGBOT__SECRETS__VALUES__MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?required}
+      SIGBOT__SECRETS__VALUES__MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?required}
+      SIGBOT__SECRETS__VALUES__MQTT_PASSWORD: ${MQTT_PASSWORD:?required}
+      SIGBOT__AUTHGUARD__SERVICE_ENV: ${SIGBOT_SERVICE_ENV:-dev}
+      SIGBOT__AUTHGUARD__SERVICE_TENANT_ID: ${SIGBOT_TENANT_ID:-018f0000-0000-7000-8000-000000000001}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_CLIENT_ID: sigbot-a2a-${SIGBOT_TENANT_ID:-1}
       SIGBOT__SERVICES__PLATFORM__API__A2A__ENABLED: 'true'
-      SIGBOT__SERVICES__PLATFORM__API__A2A__BIND_ADDRESS: '0.0.0.0:9003'
+      SIGBOT__SERVICES__PLATFORM__API__A2A__BIND_ADDRESS: 0.0.0.0:9003
       SIGBOT__SERVICES__PLATFORM__API__A2A__PUBLIC_URL: ${SIGBOT_A2A_PUBLIC_URL:-http://127.0.0.1:9003/a2a}
-    ports: ['127.0.0.1:9003:9003']
+    ports:
+    - 127.0.0.1:9003:9003
     depends_on:
-      migrate: {condition: service_completed_successfully}
-      redis: {condition: service_healthy}
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+        required: false
     mem_limit: 1g
     cpus: '1'
     pids_limit: 256
     init: true
   controller:
     image: ${SIGBOT_IMAGE:?select images using make docker-up}
-    command: [controller, --config, /app/config/sigbot.yaml]
+    command:
+    - controller
+    - --config
+    - /app/config/sigbot.yaml
     env_file: ${SIGBOT_ENV_FILE:-.env}
     environment:
-      <<: *platform-environment
+      SIGBOT_CFG_PATH: /app/config/sigbot.yaml
+      SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://api:9092
+      SIGBOT__MGMT__HOST: 0.0.0.0
+      SIGBOT__MGMT__PORT: '9091'
+      SIGBOT__STORAGE__PROVIDER: Postgres
+      SIGBOT__STORAGE__POSTGRES__HOST: ${POSTGRES_HOST:-storage}
+      SIGBOT__STORAGE__POSTGRES__USERNAME: ${POSTGRES_USER:-sigbot}
+      SIGBOT__STORAGE__POSTGRES__DATABASE: ${POSTGRES_DB:-sigbot}
+      SIGBOT__STORAGE__POSTGRES__PASSWORD: ${POSTGRES_PASSWORD:?required}
+      SIGBOT__CACHE__PROVIDER: Redis
+      SIGBOT__CACHE__REDIS__NODES: ${REDIS_URL:-redis://redis:6379}
+      SIGBOT__CACHE__REDIS__PASSWORD: ${REDIS_PASSWORD:?required}
+      SIGBOT__MGMT__OTEL__ENABLED: ${OTEL_ENABLED:-true}
+      SIGBOT__MGMT__OTEL__ENDPOINT: ${OTLP_ENDPOINT:-http://jaeger:4317}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROVIDER: MQTT
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_SERVER: ${MQTT_HOST:-emqx}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_PORT: ${MQTT_PORT:-1883}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_USERNAME: ${MQTT_USERNAME:-sigbot}
+      SIGBOT__SECRETS__VALUES__MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?required}
+      SIGBOT__SECRETS__VALUES__MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?required}
+      SIGBOT__SECRETS__VALUES__MQTT_PASSWORD: ${MQTT_PASSWORD:?required}
+      SIGBOT__AUTHGUARD__SERVICE_ENV: ${SIGBOT_SERVICE_ENV:-dev}
+      SIGBOT__AUTHGUARD__SERVICE_TENANT_ID: ${SIGBOT_TENANT_ID:-018f0000-0000-7000-8000-000000000001}
+      SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_CLIENT_ID: sigbot-controller-${SIGBOT_TENANT_ID:-1}
       SIGBOT__AUTHGUARD__SERVICE_PRINCIPAL_ID: platform:controller
-      SIGBOT__SERVICES__CONTROLLER__WORKERS__ENABLED: 'true'
-      SIGBOT__SERVICES__CONTROLLER__IMAGES__SIGBOT: ${SIGBOT_IMAGE:?select images using make docker-up}
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__ENABLED: 'true'
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__IMAGES__SIGBOT: ${SIGBOT_IMAGE:?select
+        images using make docker-up}
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ${SIGBOT_ENV_FILE:-./.env}:/run/sigbot/workers/tenant-${SIGBOT_TENANT_ID:-1}-default.env:ro
-    group_add: ['${DOCKER_GID:-999}']
+    - /var/run/docker.sock:/var/run/docker.sock
+    - ${SIGBOT_ENV_FILE:-./.env}:/run/sigbot/workers/tenant-${SIGBOT_TENANT_ID:-1}-default.env:ro
+    group_add:
+    - ${DOCKER_GID:-999}
     depends_on:
-      migrate: {condition: service_completed_successfully}
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
     mem_limit: 1g
     cpus: '1'
@@ -160,16 +295,308 @@ services:
     init: true
   web:
     image: ${SIGBOT_WEB_IMAGE:?select images using make docker-up}
-    ports: ['127.0.0.1:${WEB_PORT:-8080}:8080']
+    healthcheck:
+      test:
+      - CMD
+      - wget
+      - -q
+      - -O-
+      - http://127.0.0.1:8080/healthz
+      interval: 5s
+      retries: 15
+    ports:
+    - 127.0.0.1:${WEB_PORT:-8080}:8080
     mem_limit: 256m
     cpus: '0.5'
-# New PGDATA layout has a dedicated volume; old financial volumes are never adopted.
+  jaeger:
+    profiles:
+    - jaeger
+    image: ${JAEGER_IMAGE:?select images using make docker-up}
+    environment:
+      COLLECTOR_OTLP_ENABLED: 'true'
+      SPAN_STORAGE_TYPE: memory
+      MEMORY_MAX_TRACES: '10000'
+      GOMEMLIMIT: 384MiB
+    ports:
+    - 127.0.0.1:${JAEGER_UI_PORT:-16686}:16686
+    - 127.0.0.1:${OTLP_GRPC_PORT:-4317}:4317
+    mem_limit: 512m
+    cpus: '0.5'
+  prometheus:
+    profiles:
+    - prometheus
+    image: ${PROMETHEUS_IMAGE:?select images using make docker-up}
+    command:
+    - --config.file=/etc/prometheus/prometheus.yaml
+    - --storage.tsdb.path=/prometheus
+    - --storage.tsdb.retention.time=6h
+    volumes:
+    - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+    - metrics-data:/prometheus
+    ports:
+    - 127.0.0.1:${PROMETHEUS_PORT:-9090}:9090
+    mem_limit: 512m
+    cpus: '0.5'
+  timescaledb:
+    profiles:
+    - timescaledb
+    image: ${TIMESCALE_IMAGE:?select images using make docker-up}
+    environment:
+      POSTGRES_USER: sigbot
+      POSTGRES_DB: sigbot
+      POSTGRES_PASSWORD: ${TIMESCALEDB_PASSWORD:?required}
+      TIMESCALEDB_TELEMETRY: 'off'
+      TS_TUNE_MEMORY: 1GB
+      TS_TUNE_NUM_CPUS: '1'
+      TS_TUNE_MAX_CONNS: '120'
+    volumes:
+    - timescaledb-v1:/home/postgres/pgdata/data
+    - ../../migration/20261031000000/postgres/init.timescaledb.sql:/docker-entrypoint-initdb.d/20-extension.sql:ro
+    networks:
+    - default
+    - worker
+    mem_limit: 1g
+    cpus: '1'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      retries: 30
+  pgvector:
+    profiles:
+    - pgvector
+    image: ${PGVECTOR_IMAGE:?select images using make docker-up}
+    environment:
+      POSTGRES_USER: sigbot
+      POSTGRES_DB: sigbot
+      POSTGRES_PASSWORD: ${PGVECTOR_PASSWORD:?required}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+    - pgvector-v1:/var/lib/postgresql
+    - ../../migration/20261031000000/postgres/init.vector.sql:/docker-entrypoint-initdb.d/20-extension.sql:ro
+    networks:
+    - default
+    - worker
+    mem_limit: 1g
+    cpus: '1'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      retries: 30
+  grafana:
+    profiles:
+    - grafana
+    image: ${GRAFANA_IMAGE:?select images using make docker-up}
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?required}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?required}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+    volumes:
+    - grafana-data:/var/lib/grafana
+    - ./grafana/datasources.yaml:/etc/grafana/provisioning/datasources/prometheus.yaml:ro
+    ports:
+    - 127.0.0.1:${GRAFANA_PORT:-3000}:3000
+    mem_limit: 512m
+    cpus: '0.5'
+  redis-0:
+    profiles:
+    - redis-cluster
+    image: ${REDIS_IMAGE:?select images using make docker-up}
+    hostname: redis-0
+    user: 999:999
+    entrypoint:
+    - /bin/sh
+    - /etc/sigbot-redis/cluster.sh
+    - serve
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+      REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
+      REDIS_CLUSTER_REPLICAS: '1'
+      REDIS_CLUSTER_CREATOR: 'yes'
+    volumes:
+    - redis-cluster-0:/data
+    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    networks:
+    - default
+    - worker
+    mem_limit: 256m
+    cpus: '0.5'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      interval: 5s
+      retries: 30
+  redis-1:
+    profiles:
+    - redis-cluster
+    image: ${REDIS_IMAGE:?select images using make docker-up}
+    hostname: redis-1
+    user: 999:999
+    entrypoint:
+    - /bin/sh
+    - /etc/sigbot-redis/cluster.sh
+    - serve
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+      REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
+      REDIS_CLUSTER_REPLICAS: '1'
+      REDIS_CLUSTER_CREATOR: 'no'
+    volumes:
+    - redis-cluster-1:/data
+    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    networks:
+    - default
+    - worker
+    mem_limit: 256m
+    cpus: '0.5'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      interval: 5s
+      retries: 30
+  redis-2:
+    profiles:
+    - redis-cluster
+    image: ${REDIS_IMAGE:?select images using make docker-up}
+    hostname: redis-2
+    user: 999:999
+    entrypoint:
+    - /bin/sh
+    - /etc/sigbot-redis/cluster.sh
+    - serve
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+      REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
+      REDIS_CLUSTER_REPLICAS: '1'
+      REDIS_CLUSTER_CREATOR: 'no'
+    volumes:
+    - redis-cluster-2:/data
+    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    networks:
+    - default
+    - worker
+    mem_limit: 256m
+    cpus: '0.5'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      interval: 5s
+      retries: 30
+  redis-3:
+    profiles:
+    - redis-cluster
+    image: ${REDIS_IMAGE:?select images using make docker-up}
+    hostname: redis-3
+    user: 999:999
+    entrypoint:
+    - /bin/sh
+    - /etc/sigbot-redis/cluster.sh
+    - serve
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+      REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
+      REDIS_CLUSTER_REPLICAS: '1'
+      REDIS_CLUSTER_CREATOR: 'no'
+    volumes:
+    - redis-cluster-3:/data
+    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    networks:
+    - default
+    - worker
+    mem_limit: 256m
+    cpus: '0.5'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      interval: 5s
+      retries: 30
+  redis-4:
+    profiles:
+    - redis-cluster
+    image: ${REDIS_IMAGE:?select images using make docker-up}
+    hostname: redis-4
+    user: 999:999
+    entrypoint:
+    - /bin/sh
+    - /etc/sigbot-redis/cluster.sh
+    - serve
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+      REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
+      REDIS_CLUSTER_REPLICAS: '1'
+      REDIS_CLUSTER_CREATOR: 'no'
+    volumes:
+    - redis-cluster-4:/data
+    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    networks:
+    - default
+    - worker
+    mem_limit: 256m
+    cpus: '0.5'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      interval: 5s
+      retries: 30
+  redis-5:
+    profiles:
+    - redis-cluster
+    image: ${REDIS_IMAGE:?select images using make docker-up}
+    hostname: redis-5
+    user: 999:999
+    entrypoint:
+    - /bin/sh
+    - /etc/sigbot-redis/cluster.sh
+    - serve
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+      REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
+      REDIS_CLUSTER_REPLICAS: '1'
+      REDIS_CLUSTER_CREATOR: 'no'
+    volumes:
+    - redis-cluster-5:/data
+    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    networks:
+    - default
+    - worker
+    mem_limit: 256m
+    cpus: '0.5'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      interval: 5s
+      retries: 30
 volumes:
-  storage-v2: {}
   redis-data: {}
   emqx-data: {}
   logs-data: {}
   runtime-data: {}
+  metrics-data: {}
+  business-postgres-v1: {}
+  timescaledb-v1: {}
+  pgvector-v1: {}
+  grafana-data: {}
+  redis-cluster-0: {}
+  redis-cluster-1: {}
+  redis-cluster-2: {}
+  redis-cluster-3: {}
+  redis-cluster-4: {}
+  redis-cluster-5: {}
 networks:
   worker:
     name: ${SIGBOT_WORKER_NETWORK:-sigbot-worker}

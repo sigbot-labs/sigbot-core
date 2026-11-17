@@ -11,4 +11,9 @@ docs
 web/dist
 web/test-results
 web/playwright-report
-use-cases/*/e2e/reports
+use-cases/*/reports
+use-cases/*/.runtime
+use-cases/*/.venv
+
+.env
+**/.env

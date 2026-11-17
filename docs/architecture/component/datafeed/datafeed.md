@@ -113,7 +113,7 @@ History/window/group/aggregate/predict queries use bounded plans and persisted f
 
 `ctx.market.snapshot(query)` creates a Workflow request. The host Datafeed
 performs networking through the read-only [Exchange SDK](../order/order.md#exchange-sdk);
-the Python worker has no connection or trading credentials. Datafeed alone
+strategy Python code receives no connection or trading credentials. New external inputs MUST be added as Datafeed source/providers, normalized and delivered through Messager; strategy code must not fetch them directly. Datafeed alone
 persists and publishes market facts.
 
 ### Explicit configuration

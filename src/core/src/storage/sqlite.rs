@@ -19,16 +19,11 @@
 // This includes modifications and derived works.
 
 use crate::config::config::SqliteStorageProperties;
-use anyhow::Error;
-use common_telemetry::debug;
-use common_telemetry::error;
+use anyhow::{ensure, Error};
 use common_telemetry::info;
-use sqlx::migrate::MigrateDatabase;
-use sqlx::Pool;
-use sqlx::Sqlite;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::any::Any;
-use std::fs;
 use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
@@ -43,48 +38,25 @@ static POOL_MANAGER: OnceCell<Arc<SQLitePoolManager>> = OnceCell::const_new();
 
 impl SQLitePoolManager {
     async fn init(config: &SqliteStorageProperties) -> Result<Arc<Self>, Error> {
-        let dir = config.dir.clone().expect("Sqlite dir missing configured");
-        let db_dir = Path::new(&dir);
-        if !db_dir.exists() {
-            fs::create_dir_all(db_dir).map_err(|e| {
-                error!("Failed to create the sqlite database directory: {}", e);
-                e
-            })?;
-        }
-
-        let db_url: String = format!("sqlite://{}/sqlite.db", &dir).to_string();
-        if !Sqlite::database_exists(db_url.as_str()).await.unwrap_or(false) {
-            info!("Creating the sqlite database ...");
-            match Sqlite::create_database(db_url.as_str()).await {
-                Ok(_) => info!("The sqlite database created successfully."),
-                Err(error) => panic!("Error to create db: {}", error),
-            }
-        } else {
-            debug!("The sqlite database already exists, skip migration.");
-        }
-
-        match SqlitePool::connect(&db_url).await {
-            Ok(pool) => {
-                info!("Connected to the sqlite database to migration ...");
-                let pool = Self::run_migration(pool).await;
-                Ok(Arc::new(SQLitePoolManager { pool: Arc::new(pool) }))
-            }
-            Err(e) => {
-                error!("Failed to connect to the sqlite database to migration: {}", e);
-                Err(e.into())
-            }
-        }
-    }
-
-    async fn run_migration(pool: Pool<Sqlite>) -> Pool<Sqlite> {
-        let results = sqlx::migrate!("../../migration").run(&pool).await;
-        match results {
-            Ok(_) => info!("The sqlite database migrated successfully."),
-            Err(error) => {
-                panic!("Error to migrate the sqlite database: {}", error);
-            }
-        }
-        pool
+        let directory = config
+            .dir
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("SQLite directory is required"))?;
+        let options = SqliteConnectOptions::new()
+            .filename(Path::new(directory).join("sqlite.db"))
+            .foreign_keys(true)
+            .create_if_missing(false);
+        let pool = SqlitePoolOptions::new().connect_with(options).await?;
+        let tables: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('mig_version','workflow_info','wf_run')")
+            .fetch_one(&pool).await?;
+        ensure!(
+            tables == 3,
+            "SQLite schema is not migrated; run sigbot migrate before startup"
+        );
+        let valid: i64 = sqlx::query_scalar("SELECT json_valid('{}')").fetch_one(&pool).await?;
+        ensure!(valid == 1, "SQLite JSON support is required");
+        info!("Connected to the migrated SQLite database with foreign keys and JSON support");
+        Ok(Arc::new(Self { pool: Arc::new(pool) }))
     }
 }
 

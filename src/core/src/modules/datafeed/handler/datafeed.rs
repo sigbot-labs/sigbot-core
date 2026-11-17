@@ -14,6 +14,22 @@ pub struct DatafeedHandler {
 }
 
 impl DatafeedHandler {
+    pub fn from_pool(pool: sqlx::PgPool) -> Self {
+        Self {
+            repository: DatafeedPostgresRepository::from_pool(pool),
+        }
+    }
+
+    pub async fn authorized_node(
+        pool: &sqlx::PgPool,
+        scope: &sigbot_types::messager::topic::MessageScope,
+        workflow: sigbot_types::Uuid,
+        run: &sigbot_types::Uuid,
+        node: i64,
+    ) -> Result<bool> {
+        DatafeedPostgresRepository::authorized_node(pool, scope, workflow, run, node).await
+    }
+
     pub async fn connect(database_url: &str) -> Result<Self> {
         Ok(Self {
             repository: DatafeedPostgresRepository::connect(database_url).await?,

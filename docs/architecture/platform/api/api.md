@@ -176,7 +176,15 @@ Pass `AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY` through a Secre
 
 Domain grants additionally check `environment/<env>/<domain>/<id-or-all>`; create checks `new`, and deny patterns override allows. A valid session alone does not authorize every resource. Legacy overview/market/connection/notification grants do not restore the removed aggregate HTTP endpoints.
 
-A Workflow start transaction freezes the graph into `wf_run` and marks it pending for Controller; repeated start reuses the active run. Acceptance is neither deployment completion nor a trading acknowledgement. Raw unscoped reads/deletions fail closed; worker service identity explicitly supplies tenant, environment and principal, without a default all-tenant scan. These are internal lifecycle contracts, not additional routes in the ten-domain public CRUD API.
+A Workflow start transaction freezes the graph into `wf_run` and marks it pending for Controller; repeated start reuses the active run. Acceptance is neither deployment completion nor a trading acknowledgement. Raw unscoped reads/deletions fail closed; worker service identity explicitly supplies tenant, environment and principal, without a default all-tenant scan. HTTP exposes `POST /api/v1/workflows/{id}/start?env=dev` and `POST /api/v1/workflows/{id}/stop?env=dev`, returning `202 {"run_id":"..."}`. CRUD cannot overwrite a running workflow.
+
+## Internal gRPC and database ownership
+
+API Server is the target's sole database client. Components use MQTT for asynchronous communication and internal gRPC for synchronous domain operations. `src/api/grpc/` runs inside API Server and reuses Core Handler/Repository; `src/core/src/transport/` owns internal protobuf contracts and transport without SQL; no standalone client SDK is shipped. Datafeed Ingest/Relay are connected; other domains and Datafeed Query still require migration. See the [acceptance gaps](../../../development/handover.md).
+
+`services.platform.api.grpc` defaults to enabled=true, bind_address=127.0.0.1:9092, endpoint=http://127.0.0.1:9092, token_secret=runtime_api_token, timeout_seconds=10. Workloads receive Authguard credentials through Secrets, never the signing key. The service checks the `/internal/datafeed` write identity, tenant/Workflow grants and the Datafeed node in the frozen active Run. Controller injects the cross-Pod endpoint; approved remote-worker egress must include its address/port. Helm uses a separate ClusterIP Service rather than the public HTTP Service/Gateway.
+
+Ingest reuses typed DurableMessage/DatafeedEvent and atomically commits event, delivery identity, checkpoint and Outbox. A bounded bidirectional Relay holds one pending row inside API Server; the component publishes through its own MQTT client, waits for PUBACK and then acknowledges. Disconnect or confirmation timeout rolls back for redelivery. Streams periodically reconnect for authentication and enforce message-size, concurrency and acknowledgement limits. SQL, database credentials and remote transaction handles are not part of this protocol.
 
 Request-identity checks and Hosted Login deployment procedures are in the [Kubernetes runbook](../../../runbooks/deployment.md#authguard).
 
@@ -210,7 +218,7 @@ export MCP__UPSTREAM__DEFAULT__ENDPOINT="${SIGBOT_HTTP_ORIGIN:?set the real Sigb
 
 The local generator's normal mode is used for this OpenAPI 3.1 case. Its optional --validation currently rejects the valid JSON Schema propertyNames keyword in ResourceCommand, so strict-validator compatibility is not claimed; the source schema is not rewritten to hide that keyword.
 
-All 50 ten-domain CRUD operations have unique operationId values in the maintained HTTP schema. mcpfather owns generated tool names, MCP transport, OAuth discovery, inbound authentication and deployment. Keep generated source in its independent project, outside the Sigbot Rust workspace.
+All 50 ten-domain CRUD operations and two Workflow lifecycle operations have unique operationId values in the maintained HTTP schema. mcpfather owns generated tool names, MCP transport, OAuth discovery, inbound authentication and deployment. Keep generated source in its independent project, outside the Sigbot Rust workspace.
 
 ### Authentication and verification
 

@@ -15,7 +15,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/platform/configmap.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath "/std-api/platform-configmap.yaml") . | sha256sum }}
         secrets/revision: {{ .Values.secrets.revision | quote }}
       labels:
         {{- include "sigbot.selectorLabels" . | nindent 8 }}
@@ -36,11 +36,14 @@ spec:
             {{- include "sigbot.configEnvironment" . | nindent 12 }}
             - {name: SIGBOT__MGMT__HOST, value: 0.0.0.0}
             - {name: SIGBOT__MGMT__PORT, value: "9001"}
+            {{- with .Values.sigbot.controller.scope.env }}
+            - {name: SIGBOT__AUTHGUARD__SERVICE_ENV, value: {{ . | quote }}}
+            {{- end }}
             - {name: SIGBOT__AUTHGUARD__SERVICE_PRINCIPAL_ID, value: {{ .Values.sigbot.controller.scope.principalId | quote }}}
-            - {name: SIGBOT__SERVICES__CONTROLLER__IMAGES__SIGBOT, value: {{ include "sigbot.image" (dict "root" . "image" .Values.sigbot.image) | quote }}}
-            - {name: SIGBOT__SERVICES__CONTROLLER__WORKERS__CPU_MILLIS, value: {{ .Values.sigbot.controller.workerResources.cpuMillis | quote }}}
-            - {name: SIGBOT__SERVICES__CONTROLLER__WORKERS__MEMORY_MB, value: {{ .Values.sigbot.controller.workerResources.memoryMb | quote }}}
-            - {name: SIGBOT__SERVICES__CONTROLLER__WORKERS__PIDS_LIMIT, value: {{ .Values.sigbot.controller.workerResources.pidsLimit | quote }}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__IMAGES__SIGBOT, value: {{ include "sigbot.image" (dict "root" . "image" .Values.sigbot.image) | quote }}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__CPU_MILLIS, value: {{ .Values.sigbot.controller.workerResources.cpuMillis | quote }}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__MEMORY_MB, value: {{ .Values.sigbot.controller.workerResources.memoryMb | quote }}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__PIDS_LIMIT, value: {{ .Values.sigbot.controller.workerResources.pidsLimit | quote }}}
             {{- include "sigbot.tenantMiddlewareEnvironment" . | nindent 12 }}
             {{- include "sigbot.secretEnvironment" . | nindent 12 }}
           ports: [{name: management, containerPort: 9001}]

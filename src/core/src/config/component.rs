@@ -151,6 +151,7 @@ pub struct StrategyProperties {
     pub sys_environment: Option<HashMap<String, String>>,
     pub run_mode: String,
     pub properties: Option<HashMap<String, String>>,
+    pub policy: StrategyPolicyProperties,
 }
 
 impl Default for StrategyProperties {
@@ -159,7 +160,61 @@ impl Default for StrategyProperties {
             sys_environment: None,
             run_mode: String::from("V2"),
             properties: None,
+            policy: StrategyPolicyProperties::default(),
         }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct StrategyPolicyProperties {
+    pub network: StrategyNetworkPolicy,
+}
+
+/// Pod egress policy. Runtime DNS, tenant middleware and the internal API are
+/// separate host capabilities; these CIDRs govern additional service egress.
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct StrategyNetworkPolicy {
+    pub mode: StrategyNetworkMode,
+    pub allowed: Vec<String>,
+    pub denied: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StrategyNetworkMode {
+    #[default]
+    None,
+    Allowlist,
+    Denylist,
+}
+
+impl StrategyNetworkPolicy {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        ensure!(
+            self.allowed.len() + self.denied.len() <= 128,
+            "strategy network policy exceeds 128 CIDRs"
+        );
+        ensure!(
+            match self.mode {
+                StrategyNetworkMode::None => self.allowed.is_empty() && self.denied.is_empty(),
+                StrategyNetworkMode::Allowlist => !self.allowed.is_empty() && self.denied.is_empty(),
+                StrategyNetworkMode::Denylist => self.allowed.is_empty() && !self.denied.is_empty(),
+            },
+            "strategy network lists must match mode none/allowlist/denylist"
+        );
+        for cidr in self.allowed.iter().chain(&self.denied) {
+            let network: ipnet::IpNet = cidr.parse().map_err(|_| {
+                anyhow::anyhow!("strategy network entries must be IPv4/IPv6 CIDRs; DNS names are unsupported")
+            })?;
+            ensure!(
+                network == network.trunc(),
+                "strategy network CIDRs must use network addresses"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -189,6 +244,8 @@ impl Default for BacktestProperties {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ApiProperties {
+    #[serde(default)]
+    pub grpc: InternalApiProperties,
     #[serde(default = "HttpApiProperties::default")]
     pub http: HttpApiProperties,
     #[serde(rename = "a2a", default = "A2AProperties::default")]
@@ -204,9 +261,77 @@ pub struct HttpApiProperties {
 impl Default for ApiProperties {
     fn default() -> Self {
         Self {
+            grpc: InternalApiProperties::default(),
             http: HttpApiProperties::default(),
             a2a: A2AProperties::default(),
         }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(default, deny_unknown_fields)]
+pub struct InternalApiProperties {
+    pub enabled: bool,
+    pub namespace: String,
+    pub bind_address: String,
+    pub endpoint: String,
+    pub token_secret: String,
+    pub timeout_seconds: u64,
+}
+
+impl Default for InternalApiProperties {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            namespace: "sigbot-system".into(),
+            bind_address: "127.0.0.1:9092".into(),
+            endpoint: "http://127.0.0.1:9092".into(),
+            token_secret: "runtime_api_token".into(),
+            timeout_seconds: 10,
+        }
+    }
+}
+
+impl InternalApiProperties {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if !self.enabled {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            !self.namespace.is_empty()
+                && self.namespace.len() <= 63
+                && self
+                    .namespace
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+                && self.namespace.as_bytes()[0].is_ascii_alphanumeric()
+                && self.namespace.as_bytes()[self.namespace.len() - 1].is_ascii_alphanumeric(),
+            "invalid internal API namespace"
+        );
+        let endpoint = url::Url::parse(&self.endpoint)?;
+        anyhow::ensure!(
+            matches!(endpoint.scheme(), "http" | "https")
+                && endpoint.host_str().is_some()
+                && endpoint.username().is_empty()
+                && endpoint.password().is_none()
+                && endpoint.fragment().is_none(),
+            "invalid internal API endpoint"
+        );
+        self.bind_address.parse::<std::net::SocketAddr>()?;
+        anyhow::ensure!(
+            (1..=120).contains(&self.timeout_seconds),
+            "invalid internal API timeout"
+        );
+        anyhow::ensure!(
+            !self.token_secret.is_empty()
+                && self.token_secret.len() <= 128
+                && self
+                    .token_secret
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'),
+            "internal API credentials must reference a Secret key"
+        );
+        Ok(())
     }
 }
 
@@ -335,7 +460,13 @@ impl ControllerProperties {
 
     pub fn default_middleware() -> TenantMiddlewareConfiguration {
         TenantMiddlewareConfiguration {
-            redis: Some(Self::deployment("docker.io/bitnami/redis-cluster:8.10", 500, 512, 8)),
+            postgres: Some(Self::deployment(
+                "registry-1.docker.io/bitnami/postgresql:latest",
+                1000,
+                2048,
+                20,
+            )),
+            redis: Some(Self::deployment("docker.io/library/redis:8-alpine", 500, 512, 8)),
             pgvector: Some(Self::deployment("docker.io/pgvector/pgvector:pg18", 1000, 2048, 20)),
             timescaledb: Some(Self::deployment(
                 "docker.io/timescale/timescaledb-ha:pg18",
@@ -364,6 +495,7 @@ impl Default for ControllerProperties {
 #[serde(default, deny_unknown_fields)]
 pub struct WorkerDeployProperties {
     pub enabled: bool,
+    pub namespace_prefix: String,
     pub cpu_millis: u32,
     pub memory_mb: u32,
     pub pids_limit: i64,
@@ -373,6 +505,7 @@ impl Default for WorkerDeployProperties {
     fn default() -> Self {
         Self {
             enabled: false,
+            namespace_prefix: "sigbot-t".into(),
             cpu_millis: 1000,
             memory_mb: 512,
             pids_limit: 64,
@@ -380,3 +513,23 @@ impl Default for WorkerDeployProperties {
         }
     }
 }
+
+impl WorkerDeployProperties {
+    pub fn namespace_for(&self, tenant_id: sigbot_types::Uuid) -> anyhow::Result<String> {
+        let namespace = format!("{}{tenant_id}", self.namespace_prefix);
+        anyhow::ensure!(
+            !self.namespace_prefix.is_empty()
+                && namespace.len() <= 63
+                && namespace
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+                && namespace.as_bytes()[0].is_ascii_alphanumeric(),
+            "invalid tenant namespace prefix"
+        );
+        Ok(namespace)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/config/component_test.rs"]
+mod tests;

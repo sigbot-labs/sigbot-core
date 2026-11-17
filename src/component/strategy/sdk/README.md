@@ -19,9 +19,9 @@ class Strategy:
 
 `SerialStrategy` serializes callbacks per instance. It loads the last committed checkpoint, creates a draft, and commits inbox, checkpoint and outgoing effects in one PostgreSQL transaction. A callback failure discards the draft. Database version comparison fences concurrent owners. Hyperparameter versions route deterministically; older updates cannot revert the active regime. Market availability, case availability and validity intervals prevent using future information through the supplied SDK inputs.
 
-The Rust host runs each Python callback in the separate `sigbot-strategy-worker` Rust/PyO3 binary. Only code and data cross bounded stdio; host credentials are removed from the worker environment and inherited descriptors are closed on exec. The worker requires Linux Landlock ABI 3 and seccomp, denies networking/process creation/host file access, and limits address space, CPU, files and wall time. Missing isolation fails startup/callback rather than falling back to unrestricted execution. Worker state lives in the transactional context; Python globals do not survive a callback. Arbitrary strategy code is still responsible for making deterministic decisions from the supplied clock and inputs.
+The Strategy service executes Python callbacks in-process through PyO3. RestrictedPython compiles code with host-owned builtin/import capabilities: only the SDK and approved pure computation modules are available. Network/filesystem/process/environment access, dynamic execution and interpreter introspection are excluded. External data requirements must become Datafeed source/providers and enter through Messager or SDK requests. Callback globals are fresh; only committed `ctx.state` survives. A cooperative Python execution budget limits ordinary callbacks, but this is a language policy for reviewed code, not an EVM or an OS sandbox for malicious/native code.
 
-Build and install the worker beside the main binary, or set the absolute host-only `SIGBOT_STRATEGY_WORKER_BINARY`. The existing strategy service enables v2 through `properties.runtime_v2="true"` and a JSON `properties.runtime_config` matching `StrategyNodeConfig`. `edges` explicitly authorizes source nodes and topic kinds. The account portfolio is read from the wallet projection. Configure `log_archive` to durably capture Python stdout, stderr and exceptions before acknowledging input; archive credentials remain in the host.
+Install `src/component/strategy/runner/requirements.txt` into the Python interpreter used by PyO3. No separate Python worker binary or host executable setting is required. The strategy service uses JSON `properties.runtime_config` matching `StrategyNodeConfig`. `edges` authorizes source nodes and topic kinds. The account portfolio is read from the wallet projection. Configure `log_archive` to durably capture Python stdout, stderr and exceptions before acknowledging input; credentials are not exposed as Python capabilities.
 
 Keep the MQTT client identity stable across a restart of the same run and distinct across different runs. A Workflow topic can carry several nodes and runs. After validating scope and Workflow, the host durably quarantines deliveries for another target, an unconfigured input edge or an inactive run in a separate routing Inbox partition before ACK. Migration 15 adds the auditable routing reason. This does not consume the intended node/run's normal strategy Inbox or invoke its code; conflicting contents under an existing message identity still fail.
 
@@ -46,6 +46,6 @@ Focused checks:
 ```sh
 python3 -m unittest discover -s src/strategy/sdk/tests/sdk -p '*_test.py'
 cargo test -p sigbot-strategy-sdk --test runtime_transactions
-cargo test -p sigbot-strategy-runner --test worker_sandbox
+cargo test -p sigbot-strategy-runner --test embedded_python
 cargo test -p sigbot-strategy-runner --test service_effects -- --include-ignored
 ```

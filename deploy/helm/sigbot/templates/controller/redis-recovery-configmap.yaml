@@ -1,0 +1,15 @@
+{{- if and .Values.middleware.redis.enabled .Values.redis.customScripts.postStart.enabled }}
+{{- range .Values.redis.extraVolumes }}
+{{- if eq .name "sigbot-redis-recovery" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ required "Redis recovery ConfigMap name is required" .configMap.name }}
+  labels:
+    {{- include "sigbot.labels" $ | nindent 4 }}
+data:
+  cluster.sh: |
+    {{- $.Files.Get "assets/redis-cluster.sh" | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -7,6 +7,9 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   prepare:
     if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == github.event.repository.default_branch
@@ -39,8 +42,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: amd64, platform: linux/amd64, runner: ubuntu-24.04}
-          - {arch: arm64, platform: linux/arm64, runner: ubuntu-24.04-arm}
+          - { arch: amd64, platform: linux/amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, platform: linux/arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,6 +90,7 @@ jobs:
           mkdir -p dist/digests/runtime dist/digests/web dist/bin
           touch "dist/digests/runtime/${RUNTIME_DIGEST#sha256:}" "dist/digests/web/${WEB_DIGEST#sha256:}"
           docker pull "${REGISTRY}/sigbot@${RUNTIME_DIGEST}"
+          docker run --rm --entrypoint /usr/local/bin/sigbot "${REGISTRY}/sigbot@${RUNTIME_DIGEST}" --version
           container=$(docker create "${REGISTRY}/sigbot@${RUNTIME_DIGEST}")
           trap 'docker rm "$container" >/dev/null' EXIT
           docker cp "${container}:/usr/local/bin/sigbot" "dist/bin/sigbot-linux-${ARCH}"
@@ -95,6 +99,7 @@ jobs:
         with:
           name: release-${{ matrix.arch }}
           path: dist/
+          if-no-files-found: error
           retention-days: 7
   chart:
     name: Package Helm
@@ -116,6 +121,7 @@ jobs:
         with:
           name: release-chart
           path: dist/*.tgz
+          if-no-files-found: error
           retention-days: 7
   publish:
     name: Publish and pull-verify official artifacts
@@ -155,6 +161,20 @@ jobs:
             docker buildx imagetools create --tag "${REGISTRY}/${name}:${VERSION}" --tag "${REGISTRY}/${name}:latest" "${digests[@]}"
             docker buildx imagetools inspect "${REGISTRY}/${name}:${VERSION}"
           done
+      - name: Pull-verify version and latest images
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REGISTRY: ghcr.io/${{ github.repository_owner }}
+        run: |
+          mkdir -p verify
+          for name in sigbot sigbot-web; do
+            docker buildx imagetools inspect "${REGISTRY}/${name}:${VERSION}" --raw > "verify/${name}-version.json"
+            docker buildx imagetools inspect "${REGISTRY}/${name}:latest" --raw > "verify/${name}-latest.json"
+            cmp "verify/${name}-version.json" "verify/${name}-latest.json"
+            for platform in linux/amd64 linux/arm64; do
+              docker pull --platform "$platform" "${REGISTRY}/${name}:${VERSION}"
+            done
+          done
       - name: Publish and pull-verify Helm
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -162,7 +182,7 @@ jobs:
         run: |
           printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           helm push "dist/sigbot-${VERSION}.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"
-          mkdir verify
+          mkdir -p verify
           helm pull "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/sigbot" --version "$VERSION" --destination verify
           cmp "dist/sigbot-${VERSION}.tgz" "verify/sigbot-${VERSION}.tgz"
       - name: Tag the verified merge commit
@@ -184,6 +204,7 @@ jobs:
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             dist/bin/*
             dist/*.tgz

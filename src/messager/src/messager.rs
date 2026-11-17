@@ -134,6 +134,7 @@ impl OutboxRelay {
                     Ok(MessageTrace::child("messager.retry", parent).traceparent())
                 })
                 .await;
+                readiness.set(result.is_ok());
                 if let Err(error) = result {
                     common_telemetry::warn!("outbox relay will retry after durable failure: {}", error);
                 }

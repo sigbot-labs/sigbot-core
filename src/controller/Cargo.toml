@@ -54,3 +54,7 @@ tar.workspace = true
 
 [build-dependencies]
 chrono.workspace = true
+
+[[test]]
+name = "redis_recovery"
+path = "tests/kubernetes/redis_recovery_test.rs"

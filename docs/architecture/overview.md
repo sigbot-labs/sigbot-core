@@ -19,35 +19,60 @@ the deterministic boundary emits no opening intent.
 
 ## System Model
 
-```mermaid
-flowchart LR
-    Clients[Clients / Researcher] --> API[SigbotHttpStarter]
-    API --> CoreDB[(Core control-plane DB)]
-    Controller[SigbotControllerStarter] --> CoreDB
+The logical view separates UI management, Authguard, Sigbot services, external
+providers, and Agentvault. Envoy Gateway routes all protected HTTP, A2A and
+external MCP requests; Authguard remains the identity and authorization authority.
 
-    Sources[Markets / News] --> Datafeed[Tenant SigbotDatafeedStarter]
-    Controller -. logical binding .-> Datafeed
-    Controller -. strategy-scoped runtime .-> Evaluator[SigbotEvaluatorStarter]
-    Controller -. strategy-scoped runtime .-> Strategy[SigbotStrategyRunner]
+![Sigbot logical architecture: control zones and numbered workflow and payment flows](assets/sigbot-logical-architecture.svg)
 
-    Datafeed -->|DatafeedEvent| Evaluator
-    Datafeed -->|DatafeedEvent| Strategy
-    Evaluator -->|HyperparametersUpdate| Strategy
-    Wallet[SigbotWalletServer] -->|versioned portfolio payload| Strategy
-    Strategy -->|Effects.intents| Order[SigbotOrderServer]
-    Order --> Exchange[IExchange]
-    Exchange -->|execution facts| Order
-    Order -->|ExecutionFact / OrderStatusFact| Wallet
-    Order -->|versioned export request| Exporter[SigbotExporterServer]
-    Order -. notification event .-> Notifier[SigbotNotifier]
-    Wallet -. notification event .-> Notifier
+The physical view shows the platform namespace, isolated remote Docker or
+Kubernetes workers, independent mcpfather-generated MCP deployment, and private
+storage and operations boundaries. The target gives API Server exclusive
+PostgreSQL/TimescaleDB/pgvector connections; Controller and all nine components
+use internal gRPC for synchronous domain operations and MQTT between components.
+Only Datafeed ingress/relay have migrated so far; see the
+[first-use-case review](../development/handover.md) for remaining direct access.
 
-    Order --> OrderDB[(ord_* table domain)]
-    Wallet --> WalletDB[(wlt_* table domain)]
+![Sigbot physical architecture: deployment, storage and network boundaries](assets/sigbot—physical-architecture.svg)
 
-    Backtest[SigbotBacktestServer] -. same contracts .-> Strategy
-    Backtest -. backtest adapter .-> Exchange
-```
+Read the logical diagram from top to bottom. Both figures use the same numeric
+steps:
+
+- **1–3 — Login and tenant creation.** Envoy Gateway routes login and tenant
+  administration to Authguard, which owns identity, membership and grants.
+- **4–7 — Configure and deploy.** Bind the tenant in Sigbot, register its deploy
+  cluster and provider connections, and configure strategies and Workflow. Start
+  freezes the run snapshot; Controller claims it, selects a worker, prepares
+  middleware and deploys the configured nodes from nine component kinds,
+  starting consumers before Datafeed.
+- **8–13 — Ingest and evaluate.** Datafeed normalizes market and news inputs.
+  Evaluator retrieves trusted historical cases for RAG, calls the LLM and
+  publishes bounded hyperparameters. Strategy combines them with the market
+  window and versioned portfolio; the LLM never places an order.
+- **14–19 — Execute and account.** Order validates intents, reserves funds with
+  Wallet, submits to the exchange and reconciles execution facts. Wallet books
+  authoritative monetary facts; Notifier and Exporter deliver notices and
+  execution records.
+
+Steps **20–26** are optional backtest, logging and paid-service branches, not
+steps that every trade must run afterward. Repeated numbers identify branches
+of the same step; paired arrowheads include responses. The figures explain
+abbreviations in their footnotes.
+
+Twitter/X, TruthSocial and Binance illustrate the source boundary; CoinMarketCap
+is a target adapter. RAG uses evidence available at the decision's event-time
+watermark. Production corpus validation and retrieval quality remain acceptance
+work; see [Evaluator](component/evaluator/evaluator.md).
+
+**Proposed payment integration:** Sigbot's A2A Server and the independently
+generated MCP Server embed Agentvault Payee SDKs to collect before delivery.
+Outbound A2A/MCP source clients embed the Payer SDK to handle payment challenges,
+authorize payment and retry. These SDKs are libraries in their respective hosts;
+Agentvault separately owns payment authorization, custody, approvals, settlement
+and its payment ledger. Sigbot retains Workflow, trading, portfolio accounting
+and delivery ownership. Payment SDK integration is not yet implemented here.
+The MCP deployment and its Gateway-authorized upstream calls follow the
+[mcpfather integration contract](platform/api/api.md#mcp).
 
 The platform plane consists of API, Controller, and Web. HTTP and A2A APIs
 own CRUD for tenant bindings, Workflows, worker connections, and related
@@ -363,19 +388,20 @@ plan. It performs no implicit online DROP/ALTER or old-format compatibility.
 Schema owners apply migrations; application accounts have DML only, no schema,
 trigger or superuser privileges. See [migration procedures](../development/build-and-test.md#database-migrations).
 PostgreSQL is the distributed acceptance baseline; SQLite serves local
-single-process development. Control-plane PostgreSQL may include TimescaleDB
-and pgvector, while tenant data-plane instances are separately declared on
+single-process development. Ordinary business PostgreSQL, TimescaleDB and pgvector are independent middleware with separate connections and initialization. Tenant data-plane instances are separately declared on
 scoped `cluster_info` and never share write responsibility implicitly.
 
 <a id="deployment-contracts"></a>
 
 ## Deployment and bootstrap contracts
 
-Helm has one `global/sigbot/middleware/secrets` values tree, with domain templates under `api/controller/web/platform/middleware/gateway/observability`. ConfigMaps and Secrets are separate, and Deployments carry configuration checksums. The middleware wrapper forwards values to the vendored official Authguard 1.0.2 chart; Helm owns Chart.lock. Authguard defaults to enabled and owns independent IAM PostgreSQL/Redis credentials and bootstrap. Sigbot control-plane storage is separate from IAM and tenant data-plane storage. Its PostgreSQL image includes TimescaleDB and pgvector; extension initialization applies to newly created databases.
+Application templates are grouped under `std-api/a2a-api/controller`; Controller creates the nine tenant components dynamically. Upstream middleware dependency archives live directly under `charts/`, without a wrapper chart. Ordinary business storage uses the Bitnami PostgreSQL chart and its default image. TimescaleDB uses its official chart and image. pgvector uses its official image in an independent PostgreSQL chart instance. All three have separate endpoints, credentials and volumes in both platform and tenant deployments. Redis Cluster uses the upstream CloudPirates chart and official Redis image. Platform and Controller share recovery orchestration around official redis-cli operations; recovery must preserve node IDs, slots and data. Initialize their extensions separately from `migration/20261031000000/postgres/init.timescaledb.sql` and `init.vector.sql`; business schema migration never installs either extension. ConfigMaps and Secrets are separate, and Deployments carry configuration checksums. Authguard defaults to enabled in its independent IAM namespace, with separate PostgreSQL/Redis credentials and bootstrap.
 
-`setup-secret.sh` and its Kubernetes/AWS/GCP/Vault peers validate one canonical payload from `sigbot-secrets.env.example`, then synchronize the target Secret; failure aborts installation. The same PostgreSQL/Redis credential values feed middleware startup and typed central configuration, with only references in values. Runtime Secret rotation increments `secrets.revision`. Platform workloads run the baseline migration initContainer before startup, while Controller uses each cluster record's provider instead of a global Docker/Kubernetes switch.
+`setup-secret-common.sh` and its Kubernetes/AWS/GCP/Vault peers validate one canonical payload from `sigbot-secret.env.example`, then synchronize the target Secret; failure aborts installation. The same PostgreSQL/Redis credential values feed middleware startup and typed central configuration, with only references in values. Runtime Secret rotation increments `secrets.revision`. Platform workloads run the baseline migration initContainer before startup, while Controller uses each cluster record's provider instead of a global Docker/Kubernetes switch.
 
 One Grafana template generates Controller plus nine component dashboards. ServiceMonitor and sidecar discovery are explicit switches; dynamic Pods expose private management and scrape annotations. Deployment commands belong to the [deployment runbook](../runbooks/deployment.md), and actual execution evidence to the [development handover](../development/handover.md#acceptance).
+
+Strategy user code runs inside the Rust service through PyO3, using host-controlled builtins/imports and message-supplied inputs. It performs computation and returns Effects. External market/news data access belongs to Datafeed source/providers; code must not directly use network/filesystem/process APIs. See the [Strategy capability contract](component/strategy/strategy.md#python-execution-and-capability-boundary).
 
 ## Implementation Alignment
 
@@ -385,7 +411,7 @@ One Grafana template generates Controller plus nine component dashboards. Servic
 | Controller            | Independently reconciles nine component kinds and typed Redis/pgvector/TimescaleDB/EMQX resources on Docker or Kubernetes                                                                     | The latest four-middleware reconciler has manifest/compile tests but has not completed a fresh end-to-end real-cluster lifecycle run       |
 | Datafeed              | REST/MCP/A2A social ingestion, policy RSS, persisted history, LATEST/AS_OF snapshots, and Binance/Hyperliquid public market reads exist                                                       | Full liquidation heatmaps, lending/funding/position-ratio coverage and additional venues remain incomplete                                 |
 | Evaluator             | Consumes feed events, calls the bounded LLM path, separates facts/inference, stores cases, and publishes versioned five-state snapshots                                                       | Real-model quality/calibration and production pgvector memory quality have not been accepted                                               |
-| Strategy Runner       | Transactional state drafts, serial callbacks, typed Effects, market/compute/service results, sandboxing, checkpoints, and intent-only trading output are implemented                          | Redis hot caching and general distributed incremental/model sharding are not implemented                                                   |
+| Strategy Runner       | Transactional state drafts, serial callbacks, typed Effects, market/compute/service results, embedded capability controls, checkpoints, and intent-only trading output are implemented                          | Redis hot caching and general distributed incremental/model sharding are not implemented                                                   |
 | Order and Wallet      | Reservation-first ordering, hard risk, prepared submissions, unknown-result reconciliation, immutable executions, balanced ledger/projections, and transactional Inbox/Outbox are implemented | Real-money venue settlement, long-running reconciliation, corporate actions/margin, and genuine cross-venue compensation remain unaccepted |
 | Backtest              | Frozen history, virtual time, replay barriers, deterministic matching/fees, resting limit orders, and isolated replay are implemented                                                         | Depth queues, realistic partial liquidity/latency, and all model-shard equivalence are outside the current simulator                       |
 | Notifier and Exporter | In-app/Email/Telegram delivery state and Kafka/Google Sheets sinks have typed requests, checkpoints, retries, and idempotency boundaries                                                      | Real SMTP/Telegram/Sheets credentials and Kafka multi-broker failover have not been accepted                                               |

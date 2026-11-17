@@ -11,7 +11,26 @@ use sigbot_types::messager::topic::MessageScope;
 use sigbot_types::Uuid;
 use std::collections::BTreeMap;
 
-struct Fixture;
+pub(super) struct Fixture;
+
+#[test]
+fn worker_binds_the_operator_api_endpoint_and_secret_reference() {
+    let mut plan = Fixture::plans().remove(0);
+    let mut api = sigbot_core::config::config::InternalApiProperties::default();
+    api.endpoint = "http://sigbot-internal:9092".into();
+    plan.bind_api(&api).unwrap();
+    assert_eq!(
+        plan.environment["SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT"],
+        api.endpoint
+    );
+    assert_eq!(
+        plan.environment["SIGBOT__SERVICES__PLATFORM__API__GRPC__TOKEN_SECRET"],
+        "runtime_api_token"
+    );
+    assert!(!plan.environment.keys().any(|key| key.contains("PASSWORD")));
+    api.enabled = false;
+    assert!(plan.bind_api(&api).is_err());
+}
 impl Fixture {
     fn tenant() -> Uuid {
         Uuid::parse_str("0192f7b2-5c00-7000-8000-000000000301").unwrap()
@@ -34,7 +53,7 @@ impl Fixture {
                 "messager_config":{"properties":{}},"run_mode":"V2","properties":{"runtime_config":json!({"identity":{"scope":{"env":"live","tenant_id":"0192f7b2-5c00-7000-8000-000000000399"},"workflow_id":"0192f7b2-5c00-7000-8000-000000000398","node_id":999,"run_id":"0192f7b2-5c00-7000-8000-000000000397"},"edges":[],"account_id":"0192f7b2-5c00-7000-8000-000000000396","class_name":"Strategy","code":"class Strategy: pass","configuration":{}}).to_string()}}}}
         ],"connections":[{"id":"edge","source":"1","target":"2"}]}})
     }
-    fn plans() -> Vec<WorkerPlan> {
+    pub(super) fn plans() -> Vec<WorkerPlan> {
         WorkerPlan::from_snapshot(
             &MessageScope {
                 env: "paper".into(),
@@ -53,7 +72,7 @@ impl Fixture {
         plan.configuration["services"]["component"]["messager"].clone()
     }
 
-    fn target() -> WorkerInfo {
+    pub(super) fn target() -> WorkerInfo {
         let now = chrono::Utc::now();
         WorkerInfo {
             id: Uuid::parse_str("0192f7b2-5c00-7000-8000-000000000305").unwrap(),
@@ -68,7 +87,7 @@ impl Fixture {
                 certificate_authority_secret: None,
             },
             configuration: WorkerConfiguration::Kubernetes {
-                namespace: "sigbot".into(),
+                namespace: format!("sigbot-t{}", Self::tenant()),
                 runtime_secret: "sigbot-runtime".into(),
                 runtime_config_map: "sigbot-runtime".into(),
                 service_account: "sigbot-worker".into(),
@@ -90,6 +109,39 @@ impl Fixture {
         }
     }
 }
+#[test]
+fn workflow_cannot_select_the_host_strategy_executable() {
+    let mut snapshot = Fixture::snapshot();
+    snapshot["dag_config"]["nodes"][1]["config"]["argument_json"]["worker_binary"] = json!("/tmp/untrusted-worker");
+    assert!(WorkerPlan::from_snapshot(
+        &MessageScope {
+            env: "paper".into(),
+            tenant_id: Fixture::tenant()
+        },
+        Fixture::workflow(),
+        &Fixture::run(),
+        &snapshot,
+    )
+    .is_err());
+}
+
+#[test]
+fn workflow_cannot_override_the_operator_strategy_policy() {
+    let mut snapshot = Fixture::snapshot();
+    snapshot["dag_config"]["nodes"][1]["config"]["argument_json"]["policy"] =
+        json!({"network":{"mode":"allowlist","allowed":["0.0.0.0/0"]}});
+    assert!(WorkerPlan::from_snapshot(
+        &MessageScope {
+            env: "paper".into(),
+            tenant_id: Fixture::tenant()
+        },
+        Fixture::workflow(),
+        &Fixture::run(),
+        &snapshot,
+    )
+    .is_err());
+}
+
 #[test]
 fn snapshot_identity_cannot_be_overridden_and_edges_come_from_graph() {
     let plans = Fixture::plans();
@@ -207,6 +259,7 @@ fn tenant_middleware_endpoints_are_bound_after_worker_selection() {
         },
     };
     target.middleware = TenantMiddlewareConfiguration {
+        postgres: Some(deployment("postgres:test")),
         redis: Some(deployment("redis:test")),
         pgvector: Some(deployment("pgvector:test")),
         timescaledb: Some(deployment("timescaledb:test")),
@@ -214,10 +267,26 @@ fn tenant_middleware_endpoints_are_bound_after_worker_selection() {
     };
     let mut plans = Fixture::plans();
     for plan in &mut plans {
+        plan.environment.insert(
+            "SIGBOT__STORAGE__POSTGRES__URL".into(),
+            "postgresql://old-shared.test/shared".into(),
+        );
+        plan.environment.insert(
+            "SIGBOT__LLM__VECDB__PG_VECTOR__URL".into(),
+            "postgresql://shared-vector.test/db".into(),
+        );
         MiddlewareTopology::new(&target).bind(plan).unwrap();
+        assert!(plan.environment["SIGBOT__LLM__VECDB__PG_VECTOR__URL"].is_empty());
+        assert!(plan.environment["SIGBOT__STORAGE__POSTGRES__URL"].is_empty());
         assert_eq!(plan.environment["SIGBOT__CACHE__PROVIDER"], "Redis");
         assert_eq!(plan.environment["SIGBOT__STORAGE__PROVIDER"], "Postgres");
-        assert!(plan.environment["SIGBOT__CACHE__REDIS__NODES"].starts_with("redis://sigbot-"));
+        assert!(plan.environment["SIGBOT__STORAGE__POSTGRES__HOST"].ends_with("-postgres"));
+        assert!(plan.environment["SIGBOT__LLM__VECDB__PG_VECTOR__HOST"].ends_with("-pgvector"));
+        let seeds = plan.environment["SIGBOT__CACHE__REDIS__NODES"]
+            .split(',')
+            .collect::<Vec<_>>();
+        assert_eq!(seeds.len(), 6);
+        assert!(seeds.iter().all(|seed| seed.contains(".svc.cluster.local:6379")));
         let messager = Fixture::messager(plan);
         assert!(messager["properties"]["mqtt_server"]
             .as_str()

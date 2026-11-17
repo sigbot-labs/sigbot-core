@@ -70,7 +70,15 @@ impl WorkflowDeployment {
             ensure!(
                 matches!(
                     module,
-                    "datafeed" | "evaluator" | "strategy" | "order" | "wallet" | "notifier" | "exporter" | "backtest"
+                    "datafeed"
+                        | "evaluator"
+                        | "strategy"
+                        | "order"
+                        | "wallet"
+                        | "notifier"
+                        | "exporter"
+                        | "backtest"
+                        | "logger"
                 ),
                 "unknown node module"
             );

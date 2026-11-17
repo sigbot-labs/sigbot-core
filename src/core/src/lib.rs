@@ -24,4 +24,5 @@ pub mod llm;
 pub mod mgmt;
 pub mod modules;
 pub mod storage;
+pub mod transport;
 pub mod util;

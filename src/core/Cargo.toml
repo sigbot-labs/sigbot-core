@@ -8,6 +8,10 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+prost = "0.14"
+tonic-prost = "0.14"
+tonic = { version = "0.14", features = ["tls-ring", "tls-native-roots"] }
+tokio-stream = { version = "0.1", features = ["net"] }
 common-context.workspace = true
 authguard-adapter-rust.workspace = true
 # Other modules dependencies.
@@ -62,6 +66,7 @@ langchain-rust.workspace = true
 pgvector.workspace = true
 # OAuth2 libs
 url.workspace = true
+ipnet.workspace = true
 # Encrypt libs
 openssl = { workspace = true }
 rsa = { workspace = true }
@@ -85,6 +90,7 @@ console-subscriber = { version = "0.1", optional = true }
 zip = "=2.3.0"
 
 [build-dependencies]
+tonic-prost-build = "0.14"
 chrono.workspace = true
 # Notice: Must force set the version of zip to 2.3.0 due to the used lower grammar static str of utoipa-swagger-ui, 
 # will cause the build error such as : 'expected `Cow<'_, str>`, found `&str`'.
@@ -118,3 +124,7 @@ path = "tests/storage/scoped_query_test.rs"
 [[test]]
 name = "mgmt_health"
 path = "tests/mgmt/health_test.rs"
+
+[[test]]
+name = "migration"
+path = "tests/storage/migration_test.rs"

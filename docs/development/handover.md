@@ -2,7 +2,249 @@
 
 [文档索引](../index_CN.md) · [架构总览](../architecture/overview_CN.md)
 
-实现/验收快照基线为 2026-11-01，API/MCP 入口补充截至 2026-11-09。以下为历史执行证据与开发待办，不能视为最新源码已重新验收。正式设计及能力边界由架构文档拥有；构建命令见[构建与测试](build-and-test.md)。
+实现/验收快照基线为 2026-11-01，API/MCP 入口补充截至 2026-11-09。以下按日期记录执行证据与开发待办，仅证明对应源码和列明的验收范围。正式设计及能力边界由架构文档拥有；构建命令见[构建与测试](build-and-test.md)。
+
+<a id="acceptance"></a>
+
+## 2026-11-17：标准 Chart、三库分离与纵向场景最终验收
+
+[最终验收与逐项证据](../../use-cases/marketpulse-autonomy-quantification/reports/20261116161635/acceptance.md)：
+Docker **12/12 组（36 项）**、Kubernetes **12/12 组（38 项）**，均为最终代码的一次完整默认矩阵运行。
+原有 35/37 项断言逐项保留，新增两种 backend 的 Redis Cluster 冷恢复；报告时间使用 UTC。
+两套运行镜像及 Sigbot 二进制 SHA-256 一致，正式镜像为 `dirty-e2e-official-redis-20261116`。
+
+普通 PostgreSQL、TimescaleDB、pgvector 分别部署、使用独立凭据和卷。实际查询版本为业务 PG 18.7 /
+pgcrypto 1.4、Timescale PG 18.6 / timescaledb 2.32.0、pgvector PG 18.7 / vector 0.8.7。
+普通业务库使用 Bitnami 标准 Chart/镜像；Timescale 使用其上游 Chart/官方镜像；pgvector 使用独立
+PostgreSQL Chart 实例与官方 pgvector 镜像。两个扩展分别加载根 migration 的 `init.timescaledb.sql`、
+`init.vector.sql`；SQLite 校验内建 JSON、启用外键，不加载动态插件。
+
+中间件未修改的上游 tgz 直接位于正式 `charts/`，应用模板仅分 `std-api/a2a-api/controller`。
+九类租户组件由动态运行链拥有，不在静态 Chart 中定义。Case 顶层 config、测试目录、mock-common、
+镜像重复定义、项目 Helm 副本及指定 Python 安装/迁移入口已删除；三个 mock 各自拥有 source、
+Dockerfile、Compose、Helm。镜像矩阵唯一入口为 `util/images.py`，用例复用正式 Helm/Compose。
+
+场景按工作流配置/启动、市场数据、决策、交易结算、交付审计、恢复回放纵向组织，保留 infra/web/otel。
+PyO3 夹具改为逐条消费唯一验收新闻，主链必须两笔结算后进入回放；两次隔离回放经济结果、时钟步数一致，
+重启不重复入账。临时补偿/回放工作负载在成功或失败后停止并保存日志，主链 run_id 不受夹具污染。
+
+Redis 使用 CloudPirates 0.38.2 与官方 Redis 镜像。正式 Docker 六节点、平台 Chart、Controller 六节点
+均实测全停、地址变化后的节点 ID 与数据保留；统一恢复程序不清空集群状态。完整矩阵包含真实 Controller
+创建/更新/恢复/停止与 CNI：Datafeed 可访问外部源，Strategy 被阻断，DB/MQTT/API 保持可达。
+Rust 配置/迁移、workspace 测试目标编译、Clippy correctness、CI 工具、Python 格式/引用与 Web 类型检查通过；
+双镜像源渲染、正式 Chart lint/打包、Promtool 配置语法检查通过。上游 Pod 自动发现保留，Grafana 数据源
+端口及 UID 与仪表盘匹配。
+
+只使用现有 `colima`（4 CPU / 8 GiB），未创建或启动其他 VM。Docker 容器已停止、卷保留；Kubernetes
+平台和主链保留，可用 `k9s --context colima` 查看。原有其他项目 29 个控制器、6 个 PVC 身份保持且就绪，
+节点无 Memory/Disk/PID Pressure；Flowgent pgvector-0 的重启计数相对昨日基线增加 7，最近一次为
+16:01 UTC 的 1 秒 liveness 探针超时，退出码 0，当前 Ready；未修改其配置，详见共享集群核对记录。
+
+真实 Authguard Hosted Login `web-full` 未执行；IAM namespace 保留不代表登录验收。Case 关闭 Grafana
+实际部署以控制共享节点资源，正式默认开启，其配置经过渲染校验。MinIO 使用已核验官方二进制的本地载体
+回退，不冒充官方 registry 镜像。主链九类组件使用正式镜像的验收夹具；Controller 动态 Pod 生命周期/CNI
+另验收 Datafeed/Strategy，不宣称九组件客户工作流调度、实盘资金或跨所成交已验收。旧失败与诊断均保留。
+
+## 2026-11-16：正式中间件复用与独立 Mock API
+
+删除用例内重复的 PostgreSQL、Redis、EMQX、MinIO、Jaeger、Prometheus 部署目录，以及
+历史 PostgreSQL/Web 副本。六种产品中间件只由正式 Helm/Compose 定义，默认全部启用；
+可关闭部署并配置外部连接。Case 仅覆盖身份、端口、镜像及资源，Kafka 保留为外部系统。
+Helm 的 PostgreSQL/Redis 使用 StatefulSet；用例 Redis 显式选择受限资源的 standalone，
+正式默认仍保留六节点集群。Compose 默认配置先于私有 env-file 加载，支持 profiles 开关。
+
+Mock 统一为 `mock-openai-api`、`mock-twitter-api`、`mock-truthsocial-api`，每项均有
+`app/`、Dockerfile、Compose、Helm；`mock-common` 共享社交协议夹具和 Helm 工作负载，
+避免复制协议状态机。迁移仍由原生 `sigbot migrate` 执行，Chart 和根 migration 不再有
+Python 执行入口；PostgreSQL 扩展 SQL 与 SQLite 能力约束见下一节。
+
+[本轮完整验收与逐项证据](../../use-cases/marketpulse-autonomy-quantification/reports/20261115173721/acceptance.md)：
+Docker 全部 35 项、Kubernetes 全部 37 项均有通过记录。首轮完整运行分别 33/35、34/37，
+修正夹具后定向复验全部通过，原始失败记录保留。覆盖真实 Controller 生命周期/CNI、
+业务链、恢复、回放、补偿、交付、Web、OTEL。原生迁移回归 6 项、case 回归 44 项、
+安装测试 3 项、CI 检查 9 项通过；Rust 格式/Clippy correctness、全 workspace 测试目标
+编译通过。运行镜像已实际重建为 `dirty-e2e-middleware-20261116`，三个 Mock 镜像已重建。
+
+使用唯一现有默认 Colima VM，未新建/启动其他 VM。Kubelet 曾在磁盘超过 85% 后自动
+回收未使用镜像；仅手动回收 6.6 GB 旧构建缓存，保留正式命名镜像和业务卷，恢复镜像后
+磁盘约 78%。Docker 容器停止、数据保留；Kubernetes 平台及主链环境保留，16 个 Case Pod
+全部就绪。其他项目 29 个控制器和 6 个 PVC 核对正常，节点无资源 Pressure。
+真实 Authguard Hosted Login `web-full` 不在默认矩阵中，本轮未执行。
+
+## 2026-11-15：迁移与正式部署职责归位
+
+PostgreSQL 扩展安装统一归 `migration/20261031000000/postgres/init.extensions.sql`，Chart
+打包同一 SQL，Compose 直接引用；case 的中间件 Values 不再保存 SQL 副本。
+SQLite 使用内置 JSON，并在应用每个连接启用外键；不开放动态扩展加载。
+
+已删除 Chart 的 Python 安装入口和根目录迁移脚本。生产迁移由 `sigbot migrate --config ...`
+执行，共用 Core 的 `MigrationPlan` 与 SQLx 事务、版本锁和兼容原有 SHA-256 的迁移账本；
+普通服务启动只检查就绪状态。Helm/Compose/Controller 已改为该命令，租户迁移 Job 使用
+`--extensions`。正式部署文档采用标准 Secret bootstrap shell 和两个 Helm release。
+安装与迁移测试编排集中在 use-case，唯一 E2E 入口仍为 `runner.py`。
+
+实际通过：6 项迁移回归、3 项安装编排测试、43 项 case 回归、9 项 CI 检查，Core/
+Controller/Cmd Clippy correctness 与格式检查通过。
+[5 项定向 E2E](../../use-cases/marketpulse-autonomy-quantification/reports/20261115151315/summary.md)
+覆盖结构、schema、数据库、Helm 渲染、真实 TimescaleDB/pgvector；隔离 Kubernetes 数据库
+实际执行原生命令 `--extensions` 两次、从空库初始化全部表，并验证分桶与向量距离。
+报告保留迁移二进制 SHA-256，夹具已清理，主用例数据库保持原状。
+本轮未重建发布镜像或重跑完整业务矩阵；使用现有全局单 Colima VM。
+
+## 2026-11-15：统一使用全局单 VM
+
+用户已销毁独立 `sigbot-e2e` VM。本机验收统一使用现有默认 Colima VM（4 CPU / 8 GiB），
+Docker 和 Kubernetes context 均为 `colima`，禁止另建或启动测试 VM。已删除 case 内指向
+旧 VM 的 kubeconfig；本轮直接复用现有节点及此前验收的同一 Sigbot 二进制。
+
+[单 VM 验收汇总](../../use-cases/marketpulse-autonomy-quantification/reports/20261115061856/acceptance.md)：
+完整执行 Kubernetes 默认 37 项，首轮 36/37；唯一失败为真实 Hyperliquid snapshot 超时。
+随后不改源码、二进制、超时或断言，复验 Datafeed 的全部 6 项真实契约通过。因此 37 个场景
+均有通过证据，原始失败和独立复验报告均保留。Controller 生命周期、真实 CNI、pipeline、
+恢复、回放、补偿、交付、Web 和 OTEL 已在默认集群实际通过。
+
+平台和主链 Pod 保留在 `e2e-sigbot-system` 与 `e2e-sigbot-t<tenant_id>`，可直接使用
+`k9s --context colima` 查看；已收集日志并停止回放、补偿子工作负载以释放共享节点资源。
+前后核对其他项目/系统的 29 个控制器、6 个 PVC、45 个 Pod，归属和身份保持一致，容器
+无新增重启，控制器全部就绪，节点无 MemoryPressure/DiskPressure/PIDPressure。
+现有 VM 中启用了临时 2 GiB swap（未写入 fstab）；最终约 1.1 GiB 可用内存、0.9 GiB
+swap 在用，随验收环境保留，停止 case 工作负载并确认足够内存后再回收。
+真实 Authguard 登录专项 `web-full` 仍未执行；此前 Docker 35/35 属于上一轮证据。
+
+## 2026-11-15：部署职责清理与完整矩阵验收
+
+按补充要求删除 `src/adapters/`、根目录 `util/images.py`、`deploy/mirror-pull-digest.patch`
+及 Chart 内 `tests/`。内部 RPC 的唯一 Protobuf 契约与传输合并到
+`src/core/src/transport/` 和 `src/core/proto/`，API 与 Datafeed 共用，不再提供独立客户端 SDK。
+镜像 Catalog、Helm/Bootstrap 验证归 `use-cases/marketpulse-autonomy-quantification/deploy/`，
+Makefile/CI 调用同一 case 入口。
+
+本轮修复了构建的 NO_PROXY 透传、宿主 broker 契约误用容器内地址、以及构造回放/组合配置时
+污染主运行 run_id 的问题；业务断言保持完整。原生全 Workspace 测试目标编译和 Clippy
+correctness 门禁通过。macOS 原生编译显式选择 Xcode 的有效 SDK，避免系统另一版本 SDK
+的 linker 架构错误。
+
+[Docker 完整默认矩阵](../../use-cases/marketpulse-autonomy-quantification/reports/20261114193203/docker-20261114183239/summary.md)
+已实际通过 35/35，包含 runtime、pipeline、recovery、replay、groups、logs、Web 和三项 OTEL。
+首轮失败及诊断仍保留；完整重跑全部通过。
+
+共享 Colima 原为 2 CPU / 4 GiB，已有其他项目请求 92% 可调度内存；旧
+`sigbot-marketpulse-e2e` 已在归属校验且无 PVC 后移除。Kubernetes 完整矩阵改用独立
+`sigbot-e2e` Colima profile（2 CPU / 6 GiB），context 为 `colima-sigbot-e2e`；镜像通过
+缓存传输复用 Docker 验收同一二进制。共享实例未重启，当前默认 context 保持原值。
+[Kubernetes 完整默认矩阵](../../use-cases/marketpulse-autonomy-quantification/reports/20261114193203/summary.md)
+已实际通过 37/37；[双后端汇总](../../use-cases/marketpulse-autonomy-quantification/reports/20261114193203/acceptance.md)
+记录二进制一致性及环境。Controller 实际验证创建/更新/恢复/停止与归属拒绝，真实 CNI
+验证 Datafeed 可访问外部源而 Strategy 被阻断，同时 DB/MQTT/内部 API 可达。修复了
+Worker schema 注入遗漏、Logger 原生测试端点和跨运行夹具身份、测试目标精确依赖复用，
+以及 Kafka 跨 Namespace advertised listener。两后端共 72/72 默认场景实际通过。
+当时 Kubernetes 环境按默认保留（独立 VM 后由用户销毁，当前环境见上节），Docker 工作负载已停止以释放宿主资源；原共享 Colima
+未重启，其本轮临时 swap 和空 Sigbot Namespace 已回收。真实 Authguard Hosted Login
+的独立 `web-full` 门禁不在默认矩阵中，本轮未执行。
+
+## 2026-11-14：Strategy Pod 网络策略与 Namespace 分层
+
+Strategy 延续内嵌 PyO3 与 RestrictedPython 能力策略；本轮补齐
+`services.component.strategy.policy.network` 的 typed 配置、校验、环境覆盖和 Controller
+接线。默认 `none`，支持 CIDR allowlist/denylist；运行时 DNS、租户中间件和配置的平台
+API 使用独立规则。Workflow 不得覆盖策略，策略变更进入规格哈希，NetworkPolicy 必须
+先于 Deployment 应用。容器 `RuntimeDefault` 与已移除的自定义 syscall 沙箱分开描述。
+
+正式 Namespace 为 `sigbot-system`、`sigbot-authguard-system`、`sigbot-t<完整租户 UUID>`；
+E2E 对应增加 `e2e-`。Controller 校验租户 Namespace，平台与租户 API 通信使用 FQDN 和
+明确 namespace selector。Case 将 API 与租户运行 Pod 拆开，调整 Secret、监控及归属
+清理。当时的 Python 安装入口先 Bootstrap，再把 Authguard 和应用作为独立 release 安装
+（该入口现已删除；正式部署使用标准 Bootstrap shell 与 Helm 命令，验证归 use-case）；Chart 只向声明的租户 Namespace 授予 Worker
+Role，不授予平台写权限或 ClusterRole。租户运行时 Secret/ConfigMap/PVC 仍独立预置。
+
+本轮实际通过：14 项配置、15 项 Controller、9 项内嵌执行、42 项 case Python 回归、
+3 项安装入口测试；安装入口双 Chart dry-run、Helm lint、双镜像源渲染及
+[structure/schema/deployment 报告](../../use-cases/marketpulse-autonomy-quantification/reports/20261114092743/summary.md)
+通过。Rust/Python 格式检查及 Controller `clippy::correctness` 门禁通过；仓库已有的
+Clippy warning 保留。未重跑真实 Kubernetes Worker 生命周期、CNI 连通性拒绝、完整业务矩阵或真实
+Authguard Hosted Login；旧 Namespace 下保留的 Pod 未迁移，历史业务链证据不能当作
+本轮新 Namespace 和网络策略的集群验收。
+
+## 2026-11-13：按确认收敛为内嵌 PyO3
+
+当前 Strategy 服务直接通过 PyO3 执行 Python 回调，不再启动 `sigbot-strategy-worker` 子进程，也不为策略代码另建容器。已移除 Landlock/seccomp 依赖和 E2E 强制探测、旧 worker 路径配置与构建安装步骤；保留既有 Strategy 组件的正式容器/Pod 部署、SDK 回调、状态草稿及 Effects 事务语义。
+
+宿主使用 RestrictedPython 提供 builtins/import 能力白名单，策略只处理消息输入和受控计算；外部数据经 Datafeed source/provider 接入。禁止普通策略代码直接使用网络/文件/进程/环境、动态执行及反射。该语言策略面向审核过的代码，不声称提供 EVM 或恶意 Native Code 的强安全隔离；详细契约已同步中英文 Strategy、Datafeed 与架构总览。
+
+新证据：9 项内嵌执行测试、10 项配置测试、47 项 Python 回归通过；真实 PostgreSQL 上 2 项 Effects 事务检查和 3 项消息路由检查通过。正式镜像已构建，固定 digest 为 `ghcr.io/wl4g/sigbot@sha256:395d89d8a73a166f3b74819da66ab69e3719e70ccd5fecc22a3c8d12d535797e`。
+
+[Docker 本轮报告](../../use-cases/marketpulse-autonomy-quantification/reports/20261113071933/summary.md) 与 [Kubernetes 本轮报告](../../use-cases/marketpulse-autonomy-quantification/reports/20261113072320/summary.md) 的 runtime、pipeline、recovery、replay、groups、otel-metrics、otel-tracing、otel-logs 均实际通过。精确成交指标与 SQL 事实一致；策略输入使用真实消息链，恢复/回放/补偿保留原业务断言。补偿夹具补齐 API 所需运行快照；复用环境时按本次工作负载重载 Prometheus；Jaeger 使用有界内存与本次运行的独立 trace，避免历史固定 trace 堆积导致 OOM。Kubernetes 验收工作负载保留，Docker 业务工作负载已停止以控制宿主资源。
+
+上述是定向业务链的 8 项验收，并非 Docker 35/Kubernetes 37 项默认矩阵全部重跑，也不代表真实 Authguard 登录、实盘资金或 SMTP/Telegram/Sheets 验收。下节旧 worker 的内核能力阻塞属于历史记录，不能继续作为当前 PyO3 方案的环境前提。
+
+## 2026-11-13：use-cases 通用结构复核
+
+本轮按确认的范围完成唯一 case 的结构调整：组件横向部署、正式 Sigbot 部署文件链接、夹具归属迁移、通用 util 白名单，以及 38 个场景类的 deploy/init/verify 生命周期。保留既有 CLI 场景名与业务断言；业务数据校验仍由对应纵向场景负责。runtime/replay/groups 使用正式 SIGBOT_IMAGE 的隔离工作负载，Kubernetes 默认矩阵纳入业务链及 OTEL，但矩阵定义不代表完整验收通过。
+
+实际新证据：
+
+- [Docker 六项验收](../../use-cases/marketpulse-autonomy-quantification/reports/20261112223526/summary.md)：infra、database、redis、health、history、web 全部通过。
+- [Kubernetes 七项验收](../../use-cases/marketpulse-autonomy-quantification/reports/20261112222833/summary.md)：额外包括真实 MQTT ACL、同 Pod 重启后的持久会话恢复；七项全部通过。Redis 单节点/三主集群、TimescaleDB/pgvector 及历史查询均使用该后端自己的资源，临时夹具已清理。
+- Python 回归 49 项、成交指标 Rust 定向单测 1 项通过；结构/schema/双镜像源 Helm 渲染两轮通过。正式项目镜像已实际构建，两个后端的 API/Controller 和独立中间件已运行。修复了正式 Helm 的只读迁移临时卷、过时 Controller 环境变量路径，以及 case 的端口转发恢复与 Docker VM 夹具挂载。
+
+**旧 worker 方案的历史阻塞（现已解除）。** 当时 Mac Colima 的 ARM VM 通过转译运行 amd64 镜像时，close_range、Landlock ABI 探测返回 ENOSYS，正式策略 Worker 拒绝启动安全沙箱。[Docker 阻塞报告](../../use-cases/marketpulse-autonomy-quantification/reports/20261112223711/summary.md)、[Kubernetes 阻塞报告](../../use-cases/marketpulse-autonomy-quantification/reports/20261112223712/summary.md) 均保留实际 `strategy-sandbox.json`。该方案当时要求支持 Landlock V3/seccomp 的 amd64 Linux 环境；此要求已随内嵌 PyO3 调整取消。指标已改为精确核对业务事实并拒绝缺失值，日志读取包含重启前容器证据；这些变更的最新定向链路验收见上节。
+
+缺失镜像继续通过指定跳板工具获取。使用宿主已有的跳板工具，支持固定 digest、平台校验和避免跳板机展开大镜像；仓库不再维护其本机补丁。MinIO 公共镜像不可达时，使用已校验官方二进制构建本地载体，并明确记录来源。处理跳板机空间时曾误删四个命名镜像引用，已逐一恢复其原始 digest；原有服务没有停止。
+
+## 2026-11-10：首个完整用例源码审查
+
+本次沿 HTTP → Controller → 九组件 → 订单执行 → 账本/通知/导出检查文档、领域
+Handler/Repository、迁移、启动入口、部署及 Verifier。这是架构接线审查与定向实际验证，
+不代表所有源文件逐行审计或所有外部服务验收。按用户补充，目标为 API Server 独占数据库连接，
+组件热路径走 MQTT，同步操作走内部 gRPC；既有 Provider SPI、领域目录和启动骨架保留。
+
+**当前没有跑通完整用例。** 已通过“HTTP 新建配置/启动 Run → Datafeed 内部 gRPC
+原子入库 → Outbox 确认/回滚”；不能将其余组件仍然直连 PG 的实现按目标架构计为完成。
+
+| 优先级/领域 | 当前事实与缺口 | 源码依据/本次处理 |
+| --- | --- | --- |
+| P0 HTTP 生命周期 | 原路由仅有 CRUD，Web 启停缺 env | 已接入 `POST /api/v1/workflows/{id}/{start,stop}?env=...`，返回 202/run_id；复用原事务并更新 OpenAPI/Web |
+| P0 九组件图 | WorkflowDeployment 漏掉 logger，九类节点不能保存 | 已修复并增加九类型回归测试 |
+| P0 数据库边界 | Controller、Evaluator、Strategy、Order、Wallet、Notifier、Exporter、Logger、Backtest 和 Datafeed Query 仍经 Core Handler 连接 PG | `src/core/src/modules/*/handler/`；只完成 Datafeed ingress/relay 默认 gRPC 路径，没有全部消除直连 |
+| P0 启动/探针 | 原 SigbotState 构造及组件探针额外连接 PG | Repository 已改惰性初始化；组件探针读取业务/传输 readiness，API 探针继续检查 DB；Datafeed ingress 没有数据库回退 |
+| P0 Controller/中间件 | prepare/apply 已有实现；原真实集群证据仅 Datafeed/Strategy，没有四中间件+九组件完整链路 | `src/controller/src/worker/`；已注入 API endpoint，仍需 Controller lease RPC 和真实生命周期验收 |
+| P0 控制库/租户库 | MiddlewareTopology 将业务 storage 统一指向 TimescaleDB；API 的 wf_run 与租户数据库路由未统一 | `worker/middleware.rs`；需 API 内按租户路由控制库、交易 PG、时序 Timescale；不能伪造跨库原子事务 |
+| P0 时序存储 | bootstrap 安装扩展，但 mkt_event 迁移仍是普通 PG 表，没有 hypertable | `migration/20261031000000/postgres/init.ddl.sql`；扩展存在不等于分区、保留和时序表生命周期完成 |
+| P0 Datafeed | 已有 Binance/社交源与事件幂等；新增 gRPC 原子提交事件/Checkpoint/Outbox | `src/api/grpc/src/datafeed/`、`src/core/src/transport/`；Query/Compute 待迁移，IBKR conid/search 仍有限制 |
+| P0 Evaluator | 已有历史事实/案例、LLM 和超参消息；案例按时间排序，不是语义向量召回 | `modules/evaluator/storage/postgres.rs`；通用 LangChain embedding 尚未接到这条路径，需价格窗口/特征、向量召回和模型质量验收 |
+| P0 成交通知/导出 | Notifier/Exporter 当前消费 notification/request、export/request，旧 E2E 由 Strategy 发起 | `src/component/{notifier,exporter}/src/`；缺默认订单执行事实订阅，不能把策略请求当成交结果 |
+| P0 Wallet 曲线 | 有不可变 journal/posting/ledger、当前余额/仓位和版本化组合；balance 是更新投影 | `modules/wallet/storage/postgres/{settlement,portfolio}.rs`；没有交易后 append 的历史余额/NAV 快照链，不能用当前余额替代历史曲线 |
+| P1 Strategy | 同 Run 的 Inbox、Checkpoint、Effects Outbox 有原子提交和版本 fencing | `modules/strategy/storage/postgres/strategy.rs`；应迁为一次 API 命令；保持 on_data/on_hyperparameters SDK 回调，避免破坏性改名 |
+| P1 Order/Exchange | pending、预占、sealed submission、Unknown 对账、成交观察和补偿已有实现 | 实际券商沙盒的部分成交/撤单竞态/费用未验收；未执行真实资金交易；部分 symbol search/order list 接口显式未实现 |
+| P1 长周期评估 | valid_for_seconds 上限 3600，超过一小时的历史输入被跳过 | `src/component/evaluator/src/llm/llm.rs`；长周期窗口、状态恢复和评估有效期是独立问题，不能直接沿用固定新鲜度策略 |
+| P1 Logger/Backtest | S3/WAL、Paper 撮合及冻结历史回放已实现 | 原组件契约不证明新拓扑下权限、恢复和回放，仍需持久化 API 迁移 |
+| P1 UI/外部系统 | 工作流编辑已有，真实登录、成交消息、NAV、Sheets/Kafka 故障有独立缺口 | `web/src/` 与历史证据；未登录页面和 Mock 不代表完整验收 |
+| P1 Secret/网络 | worker runtime Secret 与 egress 仍包含 DB 权限 | 全部 RPC 迁移后撤销组件 DB 凭据/端口；按租户、组件配置 Authguard 与内部 API egress |
+| P1 E2E | 旧 runtime 用 SQL seed 和本机进程，不能证明 HTTP→Controller→Pod | 新增 internal-api 场景并沿用唯一 runner；runtime fixture 增加 API 进程；新增 RPC 测试的 broker 确认明确为模拟 |
+
+应按 **13 类（4+9）** 验收；默认 Redis 三主三从，不能断言恰好 13 个 Pod。
+完整验收需在同一 Run 覆盖注册、保存、启动、健康/订阅、行情/新闻、评估/策略、订单/成交、
+账本/历史曲线、通知/导出，再执行 Pod 重启、重复投递和停止。
+
+### 本次验证和阻塞
+
+- PostgreSQL 15 隔离 fixture 执行正式迁移成功；真实 TCP HTTP/gRPC 测试通过，覆盖配置、
+  九类节点、Run 快照/重复启动、运行中禁止改写、事件幂等、非法身份/跨租户/错误节点拒绝、
+  Outbox 发送失败仍 pending、确认后 sent、停止请求。broker callback 模拟 PUBACK；
+  该 fixture 没有 Timescale/pgvector 扩展，不能据此声称 EMQX/完整链路通过。
+- HTTP/Swagger、13 个类型契约、无数据库组件上下文测试、Web 构建与 Helm lint/render 通过。
+- 唯一 E2E runner 最新报告 `reports/20261109175043/summary.md`：structure、api、internal-api
+  两轮全部通过（6/6）；只覆盖上述结构/HTTP/gRPC/PG 边界，不覆盖完整交易链路。
+- Controller 规划/清单 10 项通过，真实 K3s 生命周期仍 ignored；命令入口编译、Clippy
+  correctness 与 Rust 格式检查通过。ignored 不计为已通过。
+- 按要求执行 `~/mirror-pull.sh pgvector/pgvector:pg18`，跳板机根盘 20G/20G，失败为
+  `no space left on device`。只读检查未发现 dangling images，没有删除正式命名镜像。
+  本地复用已有 Rust 基础镜像安装 PG，专用于数据库 fixture。
+- 当前未执行 13 类 K3s/EMQX/外部交易全链路；代码缺口和镜像阻塞分别保留。
+
+后续顺序：在现有领域骨架内整理 API 原子命令/有期限 owner lease，迁移 Controller、
+Strategy、Order、Wallet；补评估查询、成交通知/导出、历史快照；撤销组件数据库权限；
+最后执行完整 Controller 驱动用例。禁止经网络传递 SQL 或数据库事务句柄。
 
 ## 已知问题与外部阻塞
 
@@ -65,15 +307,13 @@
 - 代码、迁移、部署、Grafana、UI 和现行文档同步；
 - `git diff --check` 通过，生成物、cache、`.venv`、Secret 和 release tgz 未提交。
 
-<a id="acceptance"></a>
+## 历史验收证据与限制
 
-## 验收证据与限制
-
-报告根目录为 `use-cases/marketpulse-autonomy-quantification/e2e/reports/`。下表以相对该目录的工件路径记录；这些忽略入库的历史工件当前工作区未提供，不能把文档记录当作本次已复核的报告。
+报告根目录为 `use-cases/marketpulse-autonomy-quantification/reports/`。下表以相对该目录的工件路径记录；这些忽略入库的历史工件当前工作区未提供，不能把文档记录当作本次已复核的报告。
 
 核对日期：2026-11-01（Asia/Shanghai），报告目录使用 UTC 时间。已有实现不等于生产验收；旧报告、mock、ignored 和静态渲染各自只证明其执行范围。
 
-### 当前交接基线
+### 2026-11-01 交接基线
 
 下表是 2026-11-01 文档/实现一致性审计时可以直接复核的最新证据。后续 E1–E4 是
 历史重型验收，仍可用于对应功能边界，但不能替代最新源码的重新执行。
@@ -132,7 +372,7 @@ Makefile 的构建、镜像/Compose、质量、UT 和两种 E2E 入口均已统�
 
 | 用户要求                                                                 | 当前实现与证据                                                                                                                                                                                                                                                                                        | 未满足的边界                                                                                                                                                                                   |
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **2.0 完整 case 项目**                                                   | [marketpulse-autonomy-quantification](../../use-cases/marketpulse-autonomy-quantification/e2e/README_CN.md) 沿用相邻 case 的部署/场景/报告结构，统一 `runner.py`，支持多场景、两种部署模式、rounds、reuse-build、timeout 与归属校验后清理。E1/E2 的 `structure` 检查实际目录、Python AST 和配置文件。 | structure 检查不是全仓 Rust 规范审计。Kubernetes 的实际 Pod 生命周期有独立 E2；不能把 Docker 主链标为整条金融链的 K3s 部署验收。                                                               |
+| **2.0 完整 case 项目**                                                   | [marketpulse-autonomy-quantification](../../use-cases/marketpulse-autonomy-quantification/README_CN.md) 沿用相邻 case 的部署/场景/报告结构，统一 `runner.py`，支持多场景、两种部署模式、rounds、reuse-build、timeout 与归属校验后清理。E1/E2 的 `structure` 检查实际目录、Python AST 和配置文件。 | structure 检查不是全仓 Rust 规范审计。Kubernetes 的实际 Pod 生命周期有独立 E2；不能把 Docker 主链标为整条金融链的 K3s 部署验收。                                                               |
 | **2.1 Twitter / TruthSocial mock 与官方 schema**                         | 两个独立 mock 提供真实 HTTP REST、WebSocket、官方 SDK MCP；另有 A2A gateway。E1 验证各通道读取同一合成 timeline。X 使用已保存的官方完整 OpenAPI 快照，报告版本 **2.173** 与 SHA-256；合成帖子通过 schema 检查。                                                                                       | 合成 fixture 不是真实最新平台帖子。未取得可公开验证的官方 TruthSocial OpenAPI JSON；现用明确标注的 Mastodon 兼容子集，不能称“官方最新 schema”。“两个平台均按最新官方 schema”这项尚未完全满足。 |
 | **2.2 OpenAI mock**                                                      | 独立 mock 按评估响应契约提供五态概率、参数、事实引用和推断；真实 Evaluator 发 HTTP 请求并持久化结果。E1 `boundaries/pipeline` 通过。                                                                                                                                                                  | 不证明真实 LLM 服务、模型效果或交易智能质量；回放使用已记录输出，不在回放期间重新调用模型。                                                                                                    |
 | **2.3 Datafeed 三种接入 → MQTT → Evaluator → Strategy → Order → Wallet** | 实际 Rust Datafeed REST/MCP/A2A transport 对外部 mock 执行；真实 EMQX、PG、Python worker、Order/Wallet 预占和产品 BacktestExchange。E1 主链从新增输入核对新增 execution、filled order 和非 funding journal；含查询结果、重复/乱序、SIGKILL 重启、应用补放和独立历史回放。                             | API key 路径验证的是凭据访问，不是平台预付费购买/结算。E2E 不向真实交易所发送资金交易。通用分布式分片、多 broker/多数据库故障等未包含在这条主链中。                                            |

@@ -19,6 +19,17 @@ pub struct DatafeedPostgresRepository {
 }
 
 impl DatafeedPostgresRepository {
+    pub async fn authorized_node(
+        pool: &sqlx::PgPool,
+        scope: &sigbot_types::messager::topic::MessageScope,
+        workflow: Uuid,
+        run: &Uuid,
+        node: i64,
+    ) -> Result<bool> {
+        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM wf_run r, jsonb_array_elements(r.params->'dag_config'->'nodes') n WHERE r.run_id=$1 AND r.workflow_id=$2 AND r.tenant_id=$3 AND r.env=$4 AND r.state IN ('queued','running') AND n->>'id'=$5 AND n->'config'->>'module'='datafeed')")
+            .bind(run).bind(workflow).bind(scope.tenant_id).bind(&scope.env).bind(node.to_string()).fetch_one(pool).await?)
+    }
+
     pub fn from_pool(pool: sqlx::PgPool) -> Self {
         Self { pool }
     }

@@ -3,7 +3,7 @@
 [中文](strategy_CN.md) · [Architecture overview](../../overview.md)
 
 **Status:** Implemented deterministic Python Effects runtime with transactional
-state and sandboxing; distributed incremental/model sharding remains open.
+state and embedded Python capability controls; distributed incremental/model sharding remains open.
 
 `SigbotStrategyRunner` is the deterministic decision boundary of one strategy
 pipeline. It joins normalized market data, the latest valid AI evaluation, and
@@ -71,7 +71,7 @@ retained as state/audit metrics without entering the execution queue.
 | Role              | Contract                                        | Implementations                         |
 | ----------------- | ----------------------------------------------- | --------------------------------------- |
 | Service root      | `SigbotStrategyRunner`                          | Component startup                       |
-| Execution engine  | `IStrategy`                                     | `PythonStrategy`                        |
+| Execution engine  | `Strategy` (SDK)                               | `EmbeddedPythonStrategy`                        |
 | Node runtime      | `StrategyNode` / `StrategyService`              | Serial routing and typed input handling |
 | State transaction | `CheckpointStrategyTransaction`                 | Draft, checkpoint and Outbox commit     |
 | Effect validation | `Effects::validate` plus Order hard-risk checks | Bounded output before publication       |
@@ -80,18 +80,40 @@ The Python Strategy SDK defines the stable user-code surface. AI code
 generation belongs to the external research process; the runtime only executes
 an approved, immutable strategy artifact.
 
-## Isolation and Safety Invariants
+## Python execution and capability boundary
 
-- Strategy code has explicit CPU, memory, time, filesystem, and network limits.
-- Exchange credentials and private trading clients are never available inside
-  the strategy sandbox.
-- Float values are not used for money, quantity, or price contracts when exact
-  decimal semantics are required.
-- A strategy cannot weaken hard risk limits supplied by Order Manager policy.
-- Every decision is traceable to immutable inputs and a content-addressed code
-  artifact.
-- One failing strategy is isolated from other pipelines and cannot block the
-  shared Datafeed or message event loop.
+- The Strategy service MUST embed CPython through Rust/PyO3. The baseline launches no separate Python process or per-strategy-code container and requires neither Landlock nor custom seccomp filters. Controller still manages tenant Strategy Pods with the standard container `RuntimeDefault` seccomp profile.
+- User strategy code MUST consume normalized market/news, evaluation and portfolio inputs from Messager and calculate using the immutable SDK context. Persistent decision state belongs in `ctx.state`; output is bounded `Effects`.
+- The host MUST control builtins and imports through an allowlist. Strategy code cannot directly use HTTP/network clients, files, environment variables, subprocesses, dynamic execution or interpreter introspection. Approved computation libraries must not expose hidden I/O capabilities.
+- A new external data requirement MUST become a Datafeed source/provider that owns transport, authentication, normalization and event publication. Snapshot/compute needs use SDK requests and typed replies; Python code does not fetch the data itself.
+- Exchange credentials/private clients are not SDK capabilities. Strategy emits intents; Order enforces hard risk and owns execution. Financial contracts retain exact decimal semantics.
+- The current embedded baseline executes reviewed strategy artifacts. Language restrictions and a cooperative Python execution budget are not EVM-style isolation or hard process-level CPU/memory guarantees for malicious/native code. PyO3 is an embedding interface; [RestrictedPython](https://restrictedpython.readthedocs.io/en/latest/) supplies language policy rather than an OS security boundary.
+
+### Strategy service Pod network policy
+
+Controller MUST read `mode/allowed/denied` from the single configuration at
+`services.component.strategy.policy.network` and successfully apply the
+NetworkPolicy before creating or updating a tenant Workflow's Strategy Deployment.
+Workflow artifacts cannot override this policy. It is included in component
+configuration and the specification hash, so normal reconciliation applies changes.
+
+`none` (default) permits no additional egress; `allowlist` permits only `allowed`
+CIDRs; `denylist` permits addresses outside `denied` CIDRs. Lists accept canonical
+IPv4/IPv6 CIDRs for all ports and protocols. DNS names, URLs and host:port are
+unsupported; invalid configuration fails startup. Keep the `none` baseline when
+no extra host egress is needed. External data always belongs to Datafeed; these
+settings never grant network capabilities to Python code.
+
+The host separately retains kube-system DNS on TCP/UDP 53, the internal API TCP
+port for Pods in `services.platform.api.grpc.namespace` labelled `sigbot.io/component=api`, and selected
+worker tenant middleware and declared component service ports. Strategy does not
+inherit generic Worker `egress_cidrs/egress_ports`. Remote API or middleware not matched by these selectors requires explicit operator CIDRs. These host connections expose no
+clients to Python code. Docker egress firewalls remain a host operations concern.
+
+Clusters MUST use a NetworkPolicy-capable CNI and avoid additive policies that
+broaden Strategy Pod access. Creating the object alone does not verify data plane
+isolation: acceptance must test required connections and rejected destinations.
+See [Kubernetes NetworkPolicy semantics](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
 ## Implementation Alignment
 
@@ -103,16 +125,19 @@ evaluation, portfolio, execution, timer, snapshot, compute, notification, and
 export results are typed inputs. Strategy publishes intents and cannot call an
 exchange.
 
-The Rust host applies process/file/network/time/resource limits. Current
-bounded compute can push supported aggregation to PostgreSQL/TimescaleDB, but
-Redis hot caching, generic distributed incremental workers, automatic Python
-parallelism, and arbitrary model-shard equivalence are not implemented.
+`EmbeddedPythonStrategy` invokes PyO3 in the Strategy service. RestrictedPython compiles user code with host-owned builtins/imports; fresh globals and captured stdout/stderr are restored after every callback. Only the supplied clock and approved pure computation modules are available. Supported aggregations can be delegated to PostgreSQL/TimescaleDB through Datafeed; Redis hot caching, generic distributed incremental workers and automatic Python parallelism remain unimplemented.
 
-## Recovery and worker boundary
+## Recovery and callback boundary
 
-The worker clears inherited environment and file descriptors and applies the host's Landlock/seccomp, filesystem, networking, CPU/memory/PID and timeout policies where supported. A callback exception discards its draft; checkpoint version fencing prevents a second owner from committing the same decision. Historical batches only warm state or compute; virtual-time replay still invokes `on_data` event by event. A replay snapshot request freezes LATEST to AS_OF at the virtual clock.
+Stateful daily/weekly strategies also need checkpoints. Frequency selects input recovery policy; it does not remove persistence for decisions or financial facts. Successful callbacks currently commit Inbox completion, state/hyperparameters/cursors and Effects Outbox in one PostgreSQL transaction with expected-version fencing. Pod recovery preserves run_id and reloads its checkpoint. A new Run must not silently inherit another Run's decision state.
 
-The worker source is `src/component/strategy/runner/src/bin/worker.rs`, with the Cargo binary name `sigbot-strategy-worker`. The SDK and runner's Python subtree are stable user-facing contracts: changes require explicit scope. Any legacy facade needed by these frozen callers delegates to the shared context and cannot own a second registry. Position control/rebalancing is expressed through strategy Effects; it does not imply every built-in strategy has been delivered. Host log durability follows the [Logger capture contract](../logger/logger.md#rust-log-capture).
+With API-owned databases, one domain RPC must atomically commit input identity, expected version, state draft and Effects before MQTT acknowledgement. Do not split this into independent RPCs or expose remote SQL transaction handles. Unknown exchange outcomes require reconciliation using the persisted client_order_id; checkpointing cannot guarantee exactly-once execution at an external exchange.
+
+Low-frequency recovery restores rolling windows/indicators, watermarks, versioned evaluation and portfolio state, fills missing history in event-time order and warms calculations before opening positions using current prices and valid inputs. Stale catch-up signals must not become live orders. High-frequency recovery may use the latest market input and rebuild bounded windows, but must still restore orders, executions, funding, reservations, deduplication and committed Effects. Uniform latest/resume/replay recovery configuration is not implemented; the evaluator's one-hour freshness limit needs separate treatment before weekly evaluation can be claimed.
+
+A callback exception discards its draft; checkpoint version fencing prevents a second owner from committing the same decision. Historical batches only warm state or compute; virtual-time replay invokes `on_data` event by event, and replay snapshot requests freeze LATEST to AS_OF at the supplied clock.
+
+The embedded executor is `src/component/strategy/runner/src/python/worker/runtime_executor.rs`; its language policy is `runtime_policy.py`. SDK callbacks and Effects remain stable user contracts. Position control/rebalancing is expressed through Effects; it does not imply every built-in strategy has been delivered. Host log durability follows the [Logger capture contract](../logger/logger.md#rust-log-capture).
 
 ## Source Map
 

@@ -2,6 +2,7 @@
 use crate::docker::docker::DockerController;
 use crate::worker::middleware::{MiddlewareKind, MiddlewareTopology};
 use crate::worker::reconciler::WorkerHealth;
+use crate::worker::redis::RedisRuntime;
 use anyhow::ensure;
 use anyhow::Context;
 use anyhow::Result;
@@ -47,22 +48,28 @@ impl<'a> DockerMiddleware<'a> {
             combined.ready &= current.ready;
             combined.restarted |= current.restarted;
         }
-        let migration = if topology.deployment(MiddlewareKind::Timescaledb).is_some() {
-            if combined.ready {
-                self.migrate().await?
+        for kind in [
+            MiddlewareKind::Postgres,
+            MiddlewareKind::Timescaledb,
+            MiddlewareKind::Pgvector,
+        ] {
+            let migration = if topology.deployment(kind).is_some() {
+                if combined.ready {
+                    self.migrate(kind).await?
+                } else {
+                    WorkerHealth::default()
+                }
             } else {
-                WorkerHealth::default()
-            }
-        } else {
-            self.remove_migration().await?
-        };
-        combined.ready &= migration.ready;
-        combined.restarted |= migration.restarted;
+                self.remove_migration(kind).await?
+            };
+            combined.ready &= migration.ready;
+            combined.restarted |= migration.restarted;
+        }
         Ok(combined)
     }
 
-    async fn migrate(&self) -> Result<WorkerHealth> {
-        let base = MiddlewareTopology::new(self.target).name(MiddlewareKind::Timescaledb);
+    async fn migrate(&self, kind: MiddlewareKind) -> Result<WorkerHealth> {
+        let base = MiddlewareTopology::new(self.target).name(kind);
         let name = format!("{base}-migration");
         let hash = format!(
             "{:x}",
@@ -78,14 +85,14 @@ impl<'a> DockerMiddleware<'a> {
             .await
         {
             Ok(container) => {
-                self.require_container(&container, MiddlewareKind::Timescaledb)?;
+                self.require_container(&container, kind)?;
                 let actual = container
                     .config
                     .as_ref()
                     .and_then(|value| value.labels.as_ref())
                     .and_then(|labels| labels.get("sigbot.io/specification"));
                 if actual != Some(&hash) {
-                    self.remove_container(&name, MiddlewareKind::Timescaledb).await?;
+                    self.remove_container(&name, kind).await?;
                     return Ok(WorkerHealth {
                         ready: false,
                         restarted: true,
@@ -109,26 +116,23 @@ impl<'a> DockerMiddleware<'a> {
         }
         let (network, _, _) = DockerController::settings(self.target)?;
         let mut environment = DockerController::runtime_environment(self.target)?;
-        let password = Self::required(&environment, "SIGBOT__STORAGE__POSTGRES__PASSWORD")?;
+        let password = Self::required(&environment, kind.password_key().expect("database password key"))?;
         environment.extend([
-            ("PGHOST".into(), base),
-            ("PGPORT".into(), "5432".into()),
-            ("PGUSER".into(), "postgres".into()),
-            ("PGDATABASE".into(), "postgres".into()),
-            ("PGPASSWORD".into(), password),
+            ("SIGBOT__STORAGE__PROVIDER".into(), "Postgres".into()),
+            ("SIGBOT__STORAGE__POSTGRES__URL".into(), String::new()),
+            ("SIGBOT__STORAGE__POSTGRES__HOST".into(), base),
+            ("SIGBOT__STORAGE__POSTGRES__PORT".into(), "5432".into()),
+            ("SIGBOT__STORAGE__POSTGRES__USERNAME".into(), "postgres".into()),
+            ("SIGBOT__STORAGE__POSTGRES__DATABASE".into(), "postgres".into()),
+            ("SIGBOT__STORAGE__POSTGRES__PASSWORD".into(), password),
         ]);
-        let mut labels = self.labels(MiddlewareKind::Timescaledb);
+        let mut labels = self.labels(kind);
         labels.insert("sigbot.io/specification".into(), hash);
         labels.insert("sigbot.io/role".into(), "migration".into());
         let config = Config {
             image: Some(self.sigbot_image.to_owned()),
             entrypoint: Some(vec!["/usr/bin/tini".into(), "-s".into(), "--".into()]),
-            cmd: Some(vec![
-                "python3".into(),
-                "/app/migration/migrate.py".into(),
-                "--provider".into(),
-                "postgres".into(),
-            ]),
+            cmd: Some(kind.initialization_command()),
             user: Some("1000:1000".into()),
             env: Some(
                 environment
@@ -174,19 +178,16 @@ impl<'a> DockerMiddleware<'a> {
         })
     }
 
-    async fn remove_migration(&self) -> Result<WorkerHealth> {
-        let name = format!(
-            "{}-migration",
-            MiddlewareTopology::new(self.target).name(MiddlewareKind::Timescaledb)
-        );
+    async fn remove_migration(&self, kind: MiddlewareKind) -> Result<WorkerHealth> {
+        let name = format!("{}-migration", MiddlewareTopology::new(self.target).name(kind));
         match self
             .client
             .inspect_container(&name, None::<InspectContainerOptions>)
             .await
         {
             Ok(container) => {
-                self.require_container(&container, MiddlewareKind::Timescaledb)?;
-                self.remove_container(&name, MiddlewareKind::Timescaledb).await?;
+                self.require_container(&container, kind)?;
+                self.remove_container(&name, kind).await?;
             }
             Err(error) if Self::missing(&error) => {}
             Err(error) => return Err(error.into()),
@@ -221,7 +222,7 @@ impl<'a> DockerMiddleware<'a> {
             ready: true,
             restarted: false,
         };
-        for index in 0..Self::replicas(kind) {
+        for index in 0..kind.replicas() {
             let current = self.apply_container(kind, deployment, index).await?;
             combined.ready &= current.ready;
             combined.restarted |= current.restarted;
@@ -308,7 +309,7 @@ impl<'a> DockerMiddleware<'a> {
 
     async fn remove(&self, kind: MiddlewareKind) -> Result<WorkerHealth> {
         let mut removed = false;
-        for index in 0..Self::replicas(kind) {
+        for index in 0..kind.replicas() {
             let name = self.container_name(kind, index);
             match self
                 .client
@@ -404,12 +405,18 @@ impl<'a> DockerMiddleware<'a> {
         );
         let mut labels = self.labels(kind);
         labels.insert("sigbot.io/specification".into(), hash);
-        let command = self.command(kind);
+        let command = (kind == MiddlewareKind::Redis).then(RedisRuntime::command);
         Ok(Config {
             image: Some(deployment.image.clone()),
             hostname: Some(name),
-            entrypoint: command.as_ref().map(|_| vec!["/bin/bash".into(), "-ec".into()]),
-            cmd: command.map(|value| vec![value]),
+            user: match kind {
+                MiddlewareKind::Postgres => Some("1001:1001".into()),
+                MiddlewareKind::Redis | MiddlewareKind::Pgvector => Some("999:999".into()),
+                MiddlewareKind::Timescaledb => Some("1000:1000".into()),
+                _ => None,
+            },
+            entrypoint: command,
+            cmd: (kind == MiddlewareKind::Redis).then(Vec::new),
             env: Some(
                 environment
                     .into_iter()
@@ -455,7 +462,7 @@ impl<'a> DockerMiddleware<'a> {
             MiddlewareKind::Redis => {
                 let password = Self::required(environment, "SIGBOT__CACHE__REDIS__PASSWORD")?;
                 let base = MiddlewareTopology::new(self.target).name(kind);
-                let nodes = (0..Self::replicas(kind))
+                let nodes = (0..kind.replicas())
                     .map(|item| format!("{base}-{item}"))
                     .collect::<Vec<_>>()
                     .join(" ");
@@ -469,6 +476,13 @@ impl<'a> DockerMiddleware<'a> {
                     environment.insert("REDIS_CLUSTER_REPLICAS".into(), "1".into());
                 }
             }
+            MiddlewareKind::Postgres => {
+                let password = Self::required(environment, "SIGBOT__STORAGE__POSTGRES__PASSWORD")?;
+                environment.extend([
+                    ("POSTGRES_PASSWORD".into(), password),
+                    ("POSTGRES_DATABASE".into(), "postgres".into()),
+                ]);
+            }
             MiddlewareKind::Pgvector => {
                 let password = Self::required(environment, "SIGBOT__LLM__VECDB__PG_VECTOR__PASSWORD")?;
                 environment.extend([
@@ -479,7 +493,7 @@ impl<'a> DockerMiddleware<'a> {
                 ]);
             }
             MiddlewareKind::Timescaledb => {
-                let password = Self::required(environment, "SIGBOT__STORAGE__POSTGRES__PASSWORD")?;
+                let password = Self::required(environment, "SIGBOT__SECRETS__VALUES__TIMESCALEDB_PASSWORD")?;
                 environment.extend([
                     ("POSTGRES_PASSWORD".into(), password),
                     ("POSTGRES_USER".into(), "postgres".into()),
@@ -507,12 +521,6 @@ impl<'a> DockerMiddleware<'a> {
             }
         }
         Ok(())
-    }
-
-    fn command(&self, kind: MiddlewareKind) -> Option<String> {
-        (kind == MiddlewareKind::Redis).then(|| {
-            "exec /opt/bitnami/scripts/redis-cluster/entrypoint.sh /opt/bitnami/scripts/redis-cluster/run.sh".into()
-        })
     }
 
     fn labels(&self, kind: MiddlewareKind) -> HashMap<String, String> {
@@ -561,18 +569,11 @@ impl<'a> DockerMiddleware<'a> {
             .with_context(|| format!("runtime environment requires {key}"))
     }
 
-    const fn replicas(kind: MiddlewareKind) -> usize {
-        if matches!(kind, MiddlewareKind::Redis) {
-            6
-        } else {
-            1
-        }
-    }
-
     const fn mount_path(kind: MiddlewareKind) -> &'static str {
         match kind {
-            MiddlewareKind::Redis => "/bitnami/redis/data",
-            MiddlewareKind::Pgvector => "/var/lib/postgresql/data",
+            MiddlewareKind::Redis => "/data",
+            MiddlewareKind::Postgres => "/bitnami/postgresql",
+            MiddlewareKind::Pgvector => "/var/lib/postgresql",
             MiddlewareKind::Timescaledb => "/home/postgres/pgdata/data",
             MiddlewareKind::Emqx => "/opt/emqx/data",
         }
@@ -580,8 +581,10 @@ impl<'a> DockerMiddleware<'a> {
 
     const fn healthcheck(kind: MiddlewareKind) -> &'static str {
         match kind {
-            MiddlewareKind::Redis => "redis-cli -h 127.0.0.1 ping | grep -q PONG",
-            MiddlewareKind::Pgvector | MiddlewareKind::Timescaledb => "pg_isready -U postgres -d postgres",
+            MiddlewareKind::Redis => RedisRuntime::HEALTHCHECK,
+            MiddlewareKind::Postgres | MiddlewareKind::Pgvector | MiddlewareKind::Timescaledb => {
+                "pg_isready -U postgres -d postgres"
+            }
             MiddlewareKind::Emqx => "emqx ctl status",
         }
     }

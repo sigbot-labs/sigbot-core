@@ -64,13 +64,13 @@ impl PostgresPoolManager {
             .connect_with(options)
             .await
             .map_err(|_| Error::msg("configured PostgreSQL connection failed"))?;
-        // DDL has one owner: migration/migrate.py. Application
+        // DDL has one owner: the explicit sigbot migrate command. Application
         // credentials need DML only and must never create a database or schema.
         let ready: bool = sqlx::query_scalar("SELECT to_regclass('mig_version') IS NOT NULL AND to_regclass('workflow_info') IS NOT NULL AND to_regclass('wf_run') IS NOT NULL")
             .fetch_one(&pool).await?;
         anyhow::ensure!(
             ready,
-            "PostgreSQL schema is not migrated; run migration/migrate.py before startup"
+            "PostgreSQL schema is not migrated; run sigbot migrate before startup"
         );
         info!("Connected to the migrated PostgreSQL schema");
         Ok(Arc::new(PostgresPoolManager { pool: Arc::new(pool) }))

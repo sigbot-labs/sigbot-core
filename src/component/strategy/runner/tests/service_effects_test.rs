@@ -1,4 +1,4 @@
-//! Real PostgreSQL and the restricted Rust/Python worker; no mocked transaction.
+//! Real PostgreSQL and embedded PyO3 callbacks; no mocked transaction.
 use anyhow::{Context, Result};
 use chrono::DateTime;
 use chrono::Utc;
@@ -35,10 +35,6 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Result<Self> {
-        std::env::set_var(
-            "SIGBOT_STRATEGY_WORKER_BINARY",
-            env!("CARGO_BIN_EXE_sigbot-strategy-worker"),
-        );
         let database_url = std::env::var("MARKETPULSE_DATABASE_URL")?;
         let pool = PgPool::connect(&database_url).await?;
         let storage = Self::storage(&database_url)?;
@@ -164,7 +160,7 @@ class Example:
 }
 
 #[tokio::test]
-#[ignore = "requires migrated PostgreSQL and the actual restricted Rust/Python worker"]
+#[ignore = "requires migrated PostgreSQL and the embedded Python runtime"]
 async fn account_callbacks_commit_requests_once_and_service_results_return_through_on_data() -> Result<()> {
     let f = Fixture::new().await?;
     let execution = f.execution()?;

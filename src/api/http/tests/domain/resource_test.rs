@@ -72,19 +72,17 @@ async fn signed_context_enforces_domain_crud_and_tenant_boundaries() -> anyhow::
     let directory = std::env::temp_dir().join(format!("sigbot-domain-http-{}", Uuid::now_v7()));
     std::fs::create_dir(&directory)?;
     let database = directory.join("sqlite.db");
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&database)
-                .create_if_missing(true),
-        )
-        .await?;
-    sqlx::raw_sql(include_str!(
-        "../../../../../migration/20261031000000/sqlite/init.ddl.sql"
-    ))
-    .execute(&pool)
+    use sqlx::ConnectOptions;
+    let url = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&database)
+        .create_if_missing(true)
+        .to_url_lossy();
+    sigbot_core::storage::migration::MigrationPlan::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../migration"),
+        StorageProvider::SQLite,
+    )?
+    .apply(url.as_str(), true)
     .await?;
-    pool.close().await;
     let mut properties = AppConfigProperties::default();
     properties.storage.provider = StorageProvider::SQLite;
     properties.storage.sqlite.dir = Some(directory.to_string_lossy().into());

@@ -40,7 +40,11 @@ async fn source_revisions_preserve_canonical_delivery_and_allocate_distinct_sequ
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
     .collect();
-    let ingestor = PersistedDatafeedIngestor::from_properties(&properties, "contract").await?;
+    let ingestor = PersistedDatafeedIngestor::from_repository(
+        &properties,
+        "contract",
+        sigbot_core::modules::datafeed::handler::datafeed::DatafeedHandler::from_pool(pool.clone()),
+    )?;
     let mut event = json!({"source":"contract","source_event_id":"one","symbol":"*","event_type":"news",
         "event_time":"2026-10-27T00:00:00Z","available_time":"2026-10-27T00:00:01Z","seq":7,
         "content":"original","raw":{"content":"original"}});

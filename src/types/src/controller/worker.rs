@@ -149,6 +149,8 @@ pub struct MiddlewareDeployment {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TenantMiddlewareConfiguration {
+    #[serde(default)]
+    pub postgres: Option<MiddlewareDeployment>,
     pub redis: Option<MiddlewareDeployment>,
     pub pgvector: Option<MiddlewareDeployment>,
     pub timescaledb: Option<MiddlewareDeployment>,
@@ -156,8 +158,9 @@ pub struct TenantMiddlewareConfiguration {
 }
 
 impl TenantMiddlewareConfiguration {
-    pub fn deployments(&self) -> [(&'static str, Option<&MiddlewareDeployment>); 4] {
+    pub fn deployments(&self) -> [(&'static str, Option<&MiddlewareDeployment>); 5] {
         [
+            ("postgres", self.postgres.as_ref()),
             ("redis", self.redis.as_ref()),
             ("pgvector", self.pgvector.as_ref()),
             ("timescaledb", self.timescaledb.as_ref()),

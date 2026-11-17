@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Write the canonical env payload to Vault KV v2 with a read-only workload role.
 set -Eeuo pipefail
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/setup-secret.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/setup-secret-common.sh"
 parse_common_args "$@"
 validate_secrets
 

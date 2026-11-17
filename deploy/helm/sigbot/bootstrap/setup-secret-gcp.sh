@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Store the canonical env payload in GCP Secret Manager, then mirror it to K8s.
 set -Eeuo pipefail
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/setup-secret.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/setup-secret-common.sh"
 parse_common_args "$@"
 validate_secrets
 

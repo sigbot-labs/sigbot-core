@@ -20,6 +20,14 @@ pub struct SigbotManagementStarter;
 
 impl SigbotManagementStarter {
     pub async fn start(&self) -> JoinHandle<()> {
+        self.start_with_dependencies(true).await
+    }
+
+    pub async fn start_component(&self) -> JoinHandle<()> {
+        self.start_with_dependencies(false).await
+    }
+
+    async fn start_with_dependencies(&self, database: bool) -> JoinHandle<()> {
         let config = get_config();
         PanicHelper::set_hook_default(config.logging.is_human_mode());
         ApplicationContext::global()
@@ -49,10 +57,15 @@ impl SigbotManagementStarter {
                 }
             }
         };
+        let health = if database {
+            HealthRouter::routes()
+        } else {
+            HealthRouter::component_routes()
+        };
         let app = Router::new()
             .route("/metrics", get(handler))
             .layer(prometheus_layer)
-            .merge(HealthRouter::routes().with_state(SigbotState::new(&config).await));
+            .merge(health.with_state(SigbotState::new(&config).await));
         let bind_addr = config.mgmt.get_bind_addr();
         debug!("Starting Management server on {}", bind_addr);
         let listener = tokio::net::TcpListener::bind(&bind_addr)

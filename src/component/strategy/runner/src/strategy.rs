@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::checkpoint::checkpoint::{CheckpointStrategyTransaction, ProducerTrace};
-use crate::python::worker::runtime_executor::WorkerStrategy;
+use crate::python::worker::runtime_executor::EmbeddedPythonStrategy;
 use anyhow::ensure;
 use anyhow::Context;
 use anyhow::Result;
@@ -79,7 +79,7 @@ pub struct StrategyNodeConfig {
 pub struct StrategyNode {
     store: Arc<CheckpointStrategyTransaction>,
     config: StrategyNodeConfig,
-    runtime: SerialStrategy<WorkerStrategy>,
+    runtime: SerialStrategy<EmbeddedPythonStrategy>,
 }
 
 impl StrategyNode {
@@ -141,7 +141,7 @@ impl StrategyNode {
         let store = Arc::new(store);
         let mut runtime = SerialStrategy::new(
             config.identity.clone(),
-            WorkerStrategy::new(config.code.clone(), config.class_name.clone())?,
+            EmbeddedPythonStrategy::new(config.code.clone(), config.class_name.clone())?,
             store.clone(),
             config.configuration.clone(),
         )?;

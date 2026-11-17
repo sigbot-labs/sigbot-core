@@ -1,4 +1,4 @@
-//! Requires the isolated dual-extension fixture; ordinary PostgreSQL cannot pass.
+//! Requires independent TimescaleDB and pgvector fixtures; ordinary PostgreSQL cannot pass.
 use anyhow::ensure;
 use anyhow::Result;
 use chrono::DateTime;
@@ -25,8 +25,8 @@ impl ExtensionsFixture {
         .fetch_all(&pool)
         .await?;
         ensure!(
-            extensions == ["timescaledb", "vector"],
-            "both real PostgreSQL extensions must be installed"
+            extensions.iter().any(|extension| extension == "timescaledb"),
+            "the real TimescaleDB extension must be installed in the history database"
         );
         Ok(pool)
     }
@@ -67,12 +67,14 @@ impl ExtensionsFixture {
 }
 
 #[tokio::test]
-#[ignore = "requires actual isolated PostgreSQL with TimescaleDB and pgvector installed"]
+#[ignore = "requires independent actual TimescaleDB and pgvector databases"]
 async fn actual_timescale_and_pgvector_functions_execute() -> Result<()> {
     let pool = ExtensionsFixture::pool().await?;
+    let vector = PgPool::connect(&std::env::var("MARKETPULSE_VECTOR_DATABASE_URL")?).await?;
     let distance: f64 = sqlx::query_scalar("SELECT '[1,2,3]'::vector <-> '[4,6,3]'::vector")
-        .fetch_one(&pool)
+        .fetch_one(&vector)
         .await?;
+    vector.close().await;
     assert_eq!(distance, 5.0);
     let (explicit,postgres,default):(DateTime<Utc>,DateTime<Utc>,DateTime<Utc>)=sqlx::query_as(
         "SELECT time_bucket(INTERVAL '7 days',TIMESTAMPTZ '2026-10-28 12:00:00+00',TIMESTAMPTZ '1970-01-01 00:00:00+00'),
@@ -88,7 +90,7 @@ async fn actual_timescale_and_pgvector_functions_execute() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires migrated isolated PostgreSQL with TimescaleDB and pgvector installed"]
+#[ignore = "requires migrated isolated TimescaleDB database"]
 async fn actual_timescale_compute_matches_postgres_for_multiday_windows_and_revisions() -> Result<()> {
     let pool = ExtensionsFixture::pool().await?;
     let mut tx = pool.begin().await?;

@@ -137,6 +137,11 @@ impl SwaggerHttpApi {
                 ))
                 .response("201", Response::new("Entity created"));
         }
+        if matches!(id, "workflow_start" | "workflow_stop") {
+            operation = operation
+                .response("202", Response::new("Lifecycle request accepted; returns run_id"))
+                .response("404", Response::new("Workflow not found in the authorized scope"));
+        }
         operation.build()
     }
 
@@ -159,6 +164,15 @@ impl SwaggerHttpApi {
                     format!("{action} {} info", domain.as_str()),
                 ));
             }
+        }
+        for action in ["start", "stop"] {
+            operations.push((
+                format!("/api/v1/workflows/{{id}}/{action}"),
+                HttpMethod::Post,
+                "workflow",
+                format!("workflow_{action}"),
+                format!("{action} workflow asynchronously; returns the durable run_id"),
+            ));
         }
         operations
     }
