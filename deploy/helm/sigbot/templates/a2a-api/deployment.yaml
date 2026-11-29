@@ -45,6 +45,7 @@ spec:
             - {name: SIGBOT__SERVICES__PLATFORM__API__GRPC__BIND_ADDRESS, value: "0.0.0.0:9092"}
             {{- include "sigbot.tenantMiddlewareEnvironment" . | nindent 12 }}
             {{- include "sigbot.secretEnvironment" . | nindent 12 }}
+            {{- include "sigbot.authguardEnvironment" . | nindent 12 }}
           resources:
             {{- toYaml .Values.sigbot.api.resources | nindent 12 }}
           readinessProbe: {httpGet: {path: /_/healthz, port: management}}

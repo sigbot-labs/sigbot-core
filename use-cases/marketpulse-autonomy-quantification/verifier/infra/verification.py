@@ -134,6 +134,11 @@ class DeploymentVerifier:
                 "jaeger",
                 "prometheus",
                 "grafana",
+                "authguard",
+                "authguard-authn",
+                "authguard-web",
+                "postgresql",
+                "redis-cluster",
             )
         }
         deployed = {
@@ -149,6 +154,7 @@ class DeploymentVerifier:
         import yaml
 
         values = self.catalog("global", overrides={}).helm_values()
+        values["authguard"]["enabled"] = False
         middleware = values.setdefault("middleware", {})
         for name in ("postgres", "redis", "emqx", "minio", "jaeger", "prometheus"):
             middleware.setdefault(name, {})["enabled"] = False
@@ -244,6 +250,13 @@ class DeploymentVerifier:
                 "MARKETPULSE_MINIO_SECRET_KEY": "render-only",
                 "SIGBOT_ENV_FILE": str(env_file),
                 "MARKETPULSE_PLATFORM_ENV": str(env_file),
+                "MARKETPULSE_AUTHGUARD_ENV": str(env_file),
+                "MARKETPULSE_AUTHGUARD_DIRECTORY": temporary,
+                "MARKETPULSE_AUTHGUARD_THEME_DIRECTORY": str(
+                    self.repository / "deploy/helm/sigbot/files/authguard-theme"
+                ),
+                "AUTHGUARD__STORAGE__POSTGRES__PASSWORD": "render-only",
+                "AUTHGUARD__CACHE__REDIS__PASSWORD": "render-only",
             }
             environment.pop("COMPOSE_PROFILES", None)
             engine = E2EDockerDeployer.Engine().arguments()

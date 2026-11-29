@@ -13,6 +13,11 @@ from verifier.workflow_configuration.runtime import RuntimeConfiguration
 class ApplicationDeployment:
     @staticmethod
     def configure(context):
+        from verifier.infra.authguard import AuthguardDeployment
+        from verifier.market_data.deployment import MarketDeployment
+
+        MarketDeployment.configure(context)
+        AuthguardDeployment.configure(context)
         root = context.root
         docker = E2EDockerDeployer(context)
         if context.deployer == "kubernetes":
@@ -99,7 +104,8 @@ class ApplicationDeployment:
         name = context.config["deployment"]["secret"]["name"]
         for key, value in variables.items():
             os.environ[key] = value
-            context.config["deployment"]["secret"]["keys"][key] = key
+            if context.deployer != "kubernetes" or key != api.signing_variable:
+                context.config["deployment"]["secret"]["keys"][key] = key
         with path.open("a") as stream:
             stream.write(
                 "\n".join(
@@ -119,6 +125,7 @@ class ApplicationDeployment:
                         "valueFrom": {"secretKeyRef": {"name": name, "key": key}},
                     }
                     for key in variables
+                    if context.deployer != "kubernetes" or key != api.signing_variable
                 ],
             }
         }
@@ -128,6 +135,13 @@ class ApplicationDeployment:
 
     @staticmethod
     def load_environment(context):
+        from verifier.infra.authguard import AuthguardDeployment
+
+        if not AuthguardDeployment.secret_file(context).exists():
+            raise RuntimeError(
+                "reuse requires initialized Authguard middleware credentials"
+            )
+        AuthguardDeployment.configure(context, provision=False)
         path = context.root / ".runtime/platform.env"
         if not path.exists():
             raise RuntimeError(
@@ -146,9 +160,14 @@ class ApplicationDeployment:
         import shutil
         import tempfile
         from pathlib import Path
+        from verifier.infra.authguard import AuthguardDeployment
 
         deployer = context.controller()
         deployer.ensure_namespace(deployer.namespace, deployer.owner)
+        AuthguardDeployment.prepare_gateway_secret(context)
+        from verifier.market_data.deployment import MarketDeployment
+
+        MarketDeployment.prepare_secrets(context)
         names = (
             "POSTGRES_PASSWORD",
             "PGVECTOR_PASSWORD",
@@ -193,11 +212,16 @@ class ApplicationDeployment:
                     context.config["deployment"]["secret"]["name"],
                     "--secret-file",
                     str(payload),
+                    "--authguard-secret-file",
+                    str(AuthguardDeployment.secret_file(context)),
                 ]
             )
 
     @staticmethod
     def prepare_images(context, build_boundaries=None):
+        from verifier.infra.authguard import AuthguardDeployment
+
+        AuthguardDeployment.prepare_images(context)
         deployer = context.controller()
         SigbotImage(context).prepare(deployer)
         docker = E2EDockerDeployer(context)

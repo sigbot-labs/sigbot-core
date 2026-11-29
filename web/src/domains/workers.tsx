@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { useState, type FormEvent } from "react";
 import { Boxes, Code2, Pencil, Plus, X } from "lucide-react";
 import { parse, stringify } from "yaml";
@@ -32,12 +33,14 @@ export function Workers() {
     <>
       <PageHeader
         eyebrow="TENANT DATA PLANE"
-        title="租户运行资源"
-        description="注册远程 Docker / Kubernetes Worker，并为九个数据面组件配置独立的 PostgreSQL、Redis、pgvector、TimescaleDB 与 EMQX。"
+        title={t("租户运行资源")}
+        description={t(
+          "注册远程 Docker / Kubernetes Worker，并为九个数据面组件配置独立的 PostgreSQL、Redis、pgvector、TimescaleDB 与 EMQX。",
+        )}
         action={
           <button className="primary-button" onClick={() => setEditing(null)}>
             <Plus size={16} />
-            注册 Worker
+            {t("注册 Worker")}
           </button>
         }
       />
@@ -49,10 +52,10 @@ export function Workers() {
               <thead>
                 <tr>
                   <th>Worker</th>
-                  <th>运行环境</th>
-                  <th>中间件</th>
-                  <th>状态</th>
-                  <th>更新</th>
+                  <th>{t("运行环境")}</th>
+                  <th>{t("中间件")}</th>
+                  <th>{t("状态")}</th>
+                  <th>{t("更新")}</th>
                   <th />
                 </tr>
               </thead>
@@ -70,7 +73,7 @@ export function Workers() {
                     <td>
                       {middlewareNames
                         .filter((name) => worker.middleware[name])
-                        .join(" · ") || "外部托管"}
+                        .join(" · ") || t("外部托管")}
                     </td>
                     <td>
                       <Badge value={worker.status} />
@@ -81,7 +84,9 @@ export function Workers() {
                     <td>
                       <button
                         className="icon-button"
-                        aria-label={`编辑 ${worker.name}`}
+                        aria-label={t("编辑 {{value0}}", {
+                          value0: worker.name,
+                        })}
                         onClick={() => setEditing(worker)}
                       >
                         <Pencil size={15} />
@@ -94,8 +99,10 @@ export function Workers() {
           </div>
         ) : (
           <Empty
-            title="尚未注册租户 Worker"
-            detail="身份租户来自 Authguard；这里只保存其数据面计算连接与受限中间件部署规格。"
+            title={t("尚未注册租户 Worker")}
+            detail={t(
+              "身份租户来自 Authguard；这里只保存其数据面计算连接与受限中间件部署规格。",
+            )}
           />
         )}
       </section>
@@ -161,7 +168,7 @@ function WorkerEditor({
       );
       saved();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Worker 配置无效");
+      setError(reason instanceof Error ? reason.message : t("Worker 配置无效"));
     } finally {
       setSaving(false);
     }
@@ -176,10 +183,17 @@ function WorkerEditor({
       >
         <div className="section-heading">
           <div>
-            <h2 id="worker-title">{worker ? "编辑" : "注册"}租户 Worker</h2>
-            <p>表单与 YAML 使用相同的服务端强类型校验</p>
+            <h2 id="worker-title">
+              {worker ? t("编辑") : t("注册")}
+              {t("租户 Worker")}
+            </h2>
+            <p>{t("表单与 YAML 使用相同的服务端强类型校验")}</p>
           </div>
-          <button className="icon-button" aria-label="关闭" onClick={close}>
+          <button
+            className="icon-button"
+            aria-label={t("关闭")}
+            onClick={close}
+          >
             <X size={18} />
           </button>
         </div>
@@ -189,7 +203,7 @@ function WorkerEditor({
             onClick={() => setMode("form")}
           >
             <Boxes size={14} />
-            表单
+            {t("表单")}
           </button>
           <button
             className={mode === "yaml" ? "active" : ""}
@@ -226,7 +240,7 @@ function WorkerEditor({
             </p>
           )}
           <button className="primary-button" disabled={saving}>
-            {saving ? "正在保存…" : "保存 Worker"}
+            {saving ? t("正在保存…") : t("保存 Worker")}
           </button>
         </form>
       </section>
@@ -253,7 +267,7 @@ function WorkerFields({
     <>
       <div className="form-grid">
         <label>
-          名称
+          {t("名称")}
           <input
             name="name"
             required
@@ -261,7 +275,7 @@ function WorkerFields({
           />
         </label>
         <label>
-          类型
+          {t("类型")}
           <select
             name="provider"
             value={provider}
@@ -276,7 +290,7 @@ function WorkerFields({
       </div>
       <input type="hidden" name="env" value={env} />
       <label>
-        连接地址
+        {t("连接地址")}
         <input
           name="conn_url"
           required
@@ -302,7 +316,7 @@ function WorkerFields({
             />
           </label>
           <label>
-            JWT Secret 引用
+            {t("JWT Secret 引用")}
             <input
               name="token_secret"
               required
@@ -345,7 +359,7 @@ function WorkerFields({
       ) : (
         <div className="form-grid">
           <label>
-            隔离网络
+            {t("隔离网络")}
             <input
               name="network"
               required
@@ -355,7 +369,7 @@ function WorkerFields({
             />
           </label>
           <label>
-            宿主环境文件名
+            {t("宿主环境文件名")}
             <input
               name="environment_file"
               required
@@ -367,7 +381,7 @@ function WorkerFields({
           </label>
         </div>
       )}
-      <h3 className="form-subtitle">租户动态中间件</h3>
+      <h3 className="form-subtitle">{t("租户动态中间件")}</h3>
       <div className="middleware-grid">
         {middlewareNames.map((name) => {
           const current = worker?.middleware[name] ?? defaults[name];
@@ -540,7 +554,7 @@ function validatePayload(
   value: unknown,
 ): asserts value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("YAML 顶层必须是 Worker 对象");
+    throw new Error(t("YAML 顶层必须是 Worker 对象"));
   const object = value as Record<string, unknown>;
   const allowed = new Set([
     "id",
@@ -557,5 +571,8 @@ function validatePayload(
     "max_concurrent_workflows",
   ]);
   const unknown = Object.keys(object).filter((key) => !allowed.has(key));
-  if (unknown.length) throw new Error(`不允许的字段：${unknown.join(", ")}`);
+  if (unknown.length)
+    throw new Error(
+      t("不允许的字段：{{value0}}", { value0: unknown.join(", ") }),
+    );
 }

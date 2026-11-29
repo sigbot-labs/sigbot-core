@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { useScope } from "../lib/workspace";
 import { useState } from "react";
 import { ExternalLink, Layers3, Newspaper } from "lucide-react";
@@ -21,6 +22,7 @@ const sources = [
   { id: "treasury", label: "Treasury" },
 ];
 const categories = [
+  { id: "market", label: "成交行情" },
   { id: "liquidation", label: "清算热力图" },
   { id: "funding", label: "借贷 / 资金费率" },
   { id: "positioning", label: "多空比 / 成交量" },
@@ -30,7 +32,7 @@ const categories = [
 export function Market() {
   const scope = useScope();
   const [source, setSource] = useState("all");
-  const [category, setCategory] = useState("liquidation");
+  const [category, setCategory] = useState("market");
   const remote = useRemote<{ data: MarketRecord[] }>(
     `/api/v1/market?${scope.query}&source=${encodeURIComponent(source)}&category=${category}`,
     { data: [] },
@@ -40,11 +42,13 @@ export function Market() {
     <>
       <PageHeader
         eyebrow="MARKET INTELLIGENCE"
-        title="市场行情"
-        description="把行情、资金与政策放在同一个视野，保留每条信息的来源和时间。"
+        title={t("市场行情")}
+        description={t(
+          "把行情、资金与政策放在同一个视野，保留每条信息的来源和时间。",
+        )}
       />
       <ConnectionState {...remote} />
-      <div className="filter-row" aria-label="行情来源">
+      <div className="filter-row" aria-label={t("行情来源")}>
         {sources.map((item) => (
           <button
             className={source === item.id ? "filter active" : "filter"}
@@ -52,11 +56,11 @@ export function Market() {
             onClick={() => setSource(item.id)}
             key={item.id}
           >
-            {item.label}
+            {t(item.label)}
           </button>
         ))}
       </div>
-      <div className="tabs" aria-label="行情类别">
+      <div className="tabs" aria-label={t("行情类别")}>
         {categories.map((item) => (
           <button
             onClick={() => setCategory(item.id)}
@@ -64,7 +68,7 @@ export function Market() {
             className={category === item.id ? "active" : ""}
             key={item.id}
           >
-            {item.label}
+            {t(item.label)}
           </button>
         ))}
       </div>
@@ -73,20 +77,22 @@ export function Market() {
           title={categories.find((item) => item.id === category)?.label ?? ""}
           subtitle={
             category === "liquidation"
-              ? "Binance / Hyperliquid · 价格与流动性分布"
-              : "所有时间来自数据源；可得时间用于策略与回放"
+              ? t("Binance / Hyperliquid · 价格与流动性分布")
+              : t("所有时间来自数据源；可得时间用于策略与回放")
           }
         />
         {records.length === 0 ? (
           <div className="market-empty">
             <div className="chart-grid" aria-hidden="true" />
             <Empty
-              title="尚未接入这一类行情"
-              detail="完成数据源连接后，展示实际采集的行情；历史数据可用于查询与回放。"
+              title={t("尚未接入这一类行情")}
+              detail={t(
+                "完成数据源连接后，展示实际采集的行情；历史数据可用于查询与回放。",
+              )}
             />
             <a className="secondary-button" href="#sources">
               <Layers3 size={15} />
-              配置数据源
+              {t("配置数据源")}
             </a>
           </div>
         ) : (
@@ -113,7 +119,9 @@ export function Market() {
                 {record.points?.length ? (
                   <div
                     className="heatmap"
-                    aria-label={`${record.source}清算热力图`}
+                    aria-label={t("{{value0}}清算热力图", {
+                      value0: record.source,
+                    })}
                   >
                     {record.points.map((point, i) => (
                       <div
@@ -130,14 +138,16 @@ export function Market() {
                 ) : null}
                 <div className="record-times">
                   <span>
-                    事件时间 <DateText value={record.event_time} />
+                    {t("事件时间")}
+                    <DateText value={record.event_time} />
                   </span>
                   <span>
-                    可得时间 <DateText value={record.available_time} />
+                    {t("可得时间")}
+                    <DateText value={record.available_time} />
                   </span>
                   {record.url && /^https:\/\//.test(record.url) && (
                     <a href={record.url} rel="noreferrer" target="_blank">
-                      阅读来源
+                      {t("阅读来源")}
                       <ExternalLink size={12} />
                     </a>
                   )}
@@ -150,7 +160,9 @@ export function Market() {
       <div className="info-strip">
         <Newspaper size={18} />
         <p>
-          新闻事实与模型推断分别记录。态势评估是策略的输入，交易由独立风控流程批准。
+          {t(
+            "新闻事实与模型推断分别记录。态势评估是策略的输入，交易由独立风控流程批准。",
+          )}
         </p>
       </div>
     </>

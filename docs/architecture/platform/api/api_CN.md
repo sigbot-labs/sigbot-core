@@ -70,7 +70,22 @@ A2A DataPart 或 JSON TextPart 使用同一命令，例如：
 
 订单只可编辑 pending 且尚未形成 prepared_submission/成交的记录。账户配置只可在尚未形成组合财务状态时编辑；余额和成交流水作为组件拥有的事实/投影查询。已提交 Workflow、活跃 Cluster、财务事实不能经配置 CRUD 任意覆盖。删除仍受外键约束。
 
-旧 cfg_connection 和 HTTP 的 connections/workers/knowledge/market/notifications/overview 入口已移除。当前对外操作范围收敛为十领域 CRUD；运行时 Controller/组件仍保留其内部执行逻辑。
+旧 cfg_connection 和 connections/workers/knowledge 配置入口继续移除。
+十领域 CRUD 之外，工作台复用各领域拥有的查询与站内通知操作：
+
+| 路由                                               | 领域行为                                                 |
+| -------------------------------------------------- | -------------------------------------------------------- |
+| GET /api/v1/overview?env=...                       | 租户/环境内的执行计数与近期 Run                          |
+| GET /api/v1/market?env=...&source=...&category=... | 已持久化的行情/新闻事实与成交价格                        |
+| GET /api/v1/workflows/{id}/events?env=...          | 工作流真实消息及 W3C Trace Context                       |
+| GET /api/v1/notifications?env=...                  | 授权范围内的站内投递与当前用户已读状态                   |
+| POST /api/v1/notifications/read?env=...            | 用 run_id、producer_node_id、seq、recipient 幂等确认已读 |
+
+所有入口都使用 Authguard 验证后的身份。已读回执按 principal 独立存储，不改写投递和财务事实。
+PostgreSQL / SQLite 均支持这些查询。X-Sigbot-Execution-Mode 请求头选择 paper（默认）或 live，
+用于汇总、通知及 Workflow 启动准入；Paper 也允许 Backtest。模式不符的启动在入队前拒绝，
+活跃 Run 沿用冻结模式，有权限的调用者仍可停止。UI 始终显示模式，切换 Live 需要明确确认。
+运行时 Controller/组件继续拥有执行逻辑。
 
 内部运行时表和唯一写入方见[总览](../../overview_CN.md#runtime-storage)，基线应用与专用数据库测试见[构建与测试](../../../development/build-and-test.md#database-migrations)。
 

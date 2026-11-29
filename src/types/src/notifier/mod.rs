@@ -18,5 +18,6 @@
 // covered by this license must also be released under the GNU GPL license.
 // This includes modifications and derived works.
 
+pub mod inbox;
 pub mod notification;
 pub mod request;

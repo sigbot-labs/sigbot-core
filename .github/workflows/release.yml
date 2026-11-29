@@ -94,7 +94,6 @@ jobs:
           container=$(docker create "${REGISTRY}/sigbot@${RUNTIME_DIGEST}")
           trap 'docker rm "$container" >/dev/null' EXIT
           docker cp "${container}:/usr/local/bin/sigbot" "dist/bin/sigbot-linux-${ARCH}"
-          docker cp "${container}:/usr/local/bin/sigbot-strategy-worker" "dist/bin/sigbot-strategy-worker-linux-${ARCH}"
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.arch }}
@@ -155,7 +154,7 @@ jobs:
           REGISTRY: ghcr.io/${{ github.repository_owner }}
         run: |
           for image in runtime web; do
-            name=sigbot; if [ "$image" = web ]; then name=sigbot-web; fi
+            name=sigbot; if [ "$image" != runtime ]; then name=sigbot-${image}; fi
             mapfile -t digests < <(find "dist/digests/${image}" -type f -printf "${REGISTRY}/${name}@sha256:%f\n" | sort)
             test "${#digests[@]}" -eq 2
             docker buildx imagetools create --tag "${REGISTRY}/${name}:${VERSION}" --tag "${REGISTRY}/${name}:latest" "${digests[@]}"

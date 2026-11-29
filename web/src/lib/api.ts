@@ -1,4 +1,7 @@
+import { t } from "./i18n";
 import { useCallback, useEffect, useState } from "react";
+import { PreferencesStore } from "./preferences";
+import { useScope } from "./workspace";
 
 export class ApiError extends Error {
   constructor(
@@ -16,6 +19,7 @@ export class Api {
       ...init,
       headers: {
         Accept: "application/json",
+        "X-Sigbot-Execution-Mode": PreferencesStore.mode(),
         ...(init.body ? { "Content-Type": "application/json" } : {}),
         ...init.headers,
       },
@@ -24,12 +28,14 @@ export class Api {
       throw new ApiError(
         response.status,
         response.status === 401
-          ? "请通过 Authguard 登录后连接工作台"
+          ? t("请通过 Authguard 登录后连接工作台")
           : response.status === 403
-            ? "当前身份没有此资源的访问权限"
-            : response.status === 404
-              ? "此服务尚未连接"
-              : `服务暂不可用（${response.status}）`,
+            ? t("当前身份没有此资源的访问权限")
+            : response.status === 409
+              ? t("运行模式或任务状态冲突，请核对 Paper / Live")
+              : response.status === 404
+                ? t("此服务尚未连接")
+                : t("服务暂不可用（{{value0}}）", { value0: response.status }),
       );
     return response.status === 204
       ? (undefined as T)
@@ -38,13 +44,27 @@ export class Api {
   static save<T>(path: string, body: unknown): Promise<T> {
     return Api.request(path, { method: "POST", body: JSON.stringify(body) });
   }
-  static entity<T>(collection: string, env: string, fields: Record<string, unknown>, id?: string): Promise<T> {
+  static entity<T>(
+    collection: string,
+    env: string,
+    fields: Record<string, unknown>,
+    id?: string,
+  ): Promise<T> {
     const path = `/api/v1/${collection}${id ? `/${id}` : ""}?env=${encodeURIComponent(env)}`;
-    return Api.request(path, {method: id ? "PUT" : "POST", body: JSON.stringify(fields)});
+    return Api.request(path, {
+      method: id ? "PUT" : "POST",
+      body: JSON.stringify(fields),
+    });
   }
 }
 
-export function useRemote<T>(path: string, initial: T) {
+export function useRemote<T>(
+  path: string,
+  initial: T,
+  options: { scope?: "workspace" | "origin" } = {},
+) {
+  const { tradingMode, language } = useScope();
+  const scoped = options.scope !== "origin";
   const [data, setData] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -63,12 +83,17 @@ export function useRemote<T>(path: string, initial: T) {
       })
       .catch((error) => {
         if (!controller.signal.aborted)
-          setError(error instanceof Error ? error.message : "网络连接失败");
+          setError(error instanceof Error ? error.message : t("网络连接失败"));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [path, revision]);
+  }, [
+    path,
+    revision,
+    scoped ? tradingMode : undefined,
+    scoped ? language : undefined,
+  ]);
   return { data, error, loading, refresh };
 }

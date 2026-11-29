@@ -36,11 +36,27 @@ class SigbotImage:
                 "HTTPS_PROXY",
                 "HTTP_PROXY",
                 "NO_PROXY",
-                "BUILD_MIRROR_URL",
-                "BUILD_PYPI_INDEX_URL",
             ):
                 if os.environ.get(key):
                     command += ["--build-arg", f"{key}={os.environ[key]}"]
+            in_cn = E2EImagesDefinitions.source() == "aliyun"
+            for key, fallback in (
+                (
+                    "BUILD_MIRROR_URL",
+                    "https://mirrors.aliyun.com" if in_cn else "https://deb.debian.org",
+                ),
+                (
+                    "BUILD_PYPI_INDEX_URL",
+                    (
+                        "https://mirrors.aliyun.com/pypi/simple"
+                        if in_cn
+                        else "https://pypi.org/simple"
+                    ),
+                ),
+            ):
+                command += ["--build-arg", f"{key}={os.environ.get(key, fallback)}"]
+            if os.environ.get("HTTPS_PROXY") and not os.environ.get("HTTP_PROXY"):
+                command += ["--build-arg", "HTTP_PROXY=" + os.environ["HTTPS_PROXY"]]
             command += ["--build-arg", "BUILD_TAG=" + image.rsplit(":", 1)[-1]]
             command += [
                 "--build-arg",

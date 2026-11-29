@@ -62,7 +62,7 @@ class CaseBootstrap:
             raise ValueError(
                 "configured Chromium executable is missing or not executable"
             )
-        if deployer == "docker" and browser_required and not browser:
+        if browser_required and not browser:
             subprocess.run(
                 [str(interpreter), "-m", "playwright", "install", "chromium"],
                 check=True,
@@ -89,10 +89,9 @@ class CaseRunner:
         "recovery-replay": "verifier.recovery_replay.s60_recovery",
         "redis-recovery": "verifier.recovery_replay.s61_redis_cluster",
         "web": "verifier.web.s70_dashboard",
-        "web-full": "verifier.web.s71_authenticated_workflow",
-        "otel-metrics": "verifier.otel.s80_metrics",
-        "otel-tracing": "verifier.otel.s81_tracing",
-        "otel-logs": "verifier.otel.s82_logs",
+        "otel-metrics": "verifier.otel.s55_metrics",
+        "otel-tracing": "verifier.otel.s56_tracing",
+        "otel-logs": "verifier.otel.s57_logs",
     }
 
     @classmethod
@@ -114,6 +113,11 @@ class CaseRunner:
             "--config", type=Path, default=root / "deploy/sigbot/config/config.yaml"
         )
         parser.add_argument("--deploy", action="store_true")
+        parser.add_argument(
+            "--prepare-dependencies",
+            action="store_true",
+            help="prepare the case-local Python environment without deployment or browser downloads",
+        )
         parser.add_argument(
             "--render-only",
             action="store_true",
@@ -168,12 +172,16 @@ class CaseRunner:
             args.deployer,
             not (
                 args.prepare_images
+                or args.prepare_dependencies
                 or args.cleanup
                 or args.cleanup_workers
                 or args.stop_runtime
             )
-            and bool({"web", "web-full"}.intersection(selected)),
+            and "web" in selected,
         )
+        if args.prepare_dependencies:
+            print("E2E Python dependencies ready", flush=True)
+            return 0
         from util.constant import E2EOtherDefinitions
         from util.report import E2EReportHelper
         from verifier.context import CaseEnvironment, VerificationContext
@@ -243,7 +251,7 @@ class CaseRunner:
                 results.append({"scenario": "cleanup-workers", "status": "PASS"})
             elif args.cleanup:
                 ProductServices.cleanup(root, backend=args.deployer)
-                deployer.cleanup()
+                cls.cleanup_deployment(context)
                 results.append({"scenario": "cleanup", "status": "PASS"})
             else:
                 if should_deploy:
@@ -258,7 +266,7 @@ class CaseRunner:
 
                     MinioCarrier.prepare(context)
                     ProductServices.cleanup(root, backend=args.deployer)
-                    deployer.cleanup()
+                    cls.cleanup_deployment(context)
                     ApplicationDeployment.prepare_secrets(context)
                     deployer.deploy()
                     from verifier.delivery_audit.archive import ArchiveStorage
@@ -345,7 +353,7 @@ class CaseRunner:
                     ProductServices.cleanup(
                         root, backend=args.deployer, reports=report_root
                     )
-                    deployer.cleanup()
+                    cls.cleanup_deployment(context)
                 except Exception as error:
                     results.append(
                         {
@@ -357,6 +365,13 @@ class CaseRunner:
             E2EReportHelper.finalize(context, results)
             print(f"Report: {report_root}", flush=True)
         return 0 if results and all(r["status"] == "PASS" for r in results) else 1
+
+    @staticmethod
+    def cleanup_deployment(context):
+        from verifier.infra.authguard import AuthguardDeployment
+
+        AuthguardDeployment.cleanup_gateway(context)
+        context.controller().cleanup()
 
     @staticmethod
     def verify_scenario(module_name, context):

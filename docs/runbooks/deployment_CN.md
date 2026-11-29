@@ -43,16 +43,12 @@ SIGBOT_VALUES_FILE=/path/to/actual-business-values.yaml
 python3 use-cases/marketpulse-autonomy-quantification/util/images.py --source "$IMAGE_SOURCE" --format helm > /tmp/sigbot-image-values.json
 make lint-helm
 deploy/helm/sigbot/bootstrap/setup-secret-k8s.sh \
-  --namespace sigbot-system --authguard-namespace sigbot-authguard-system \
+  --namespace sigbot-system \
   --secret-file "$SIGBOT_SECRET_FILE" \
   --authguard-secret-file /private/authguard-secrets.env
-helm upgrade --install sigbot-authguard deploy/helm/sigbot/charts/authguard-1.0.2.tgz \
-  --namespace sigbot-authguard-system --wait --timeout 10m \
-  -f /path/to/actual-authguard-values.yaml
 helm upgrade --install sigbot deploy/helm/sigbot \
   --namespace sigbot-system --timeout 10m \
-  -f /tmp/sigbot-image-values.json -f "$SIGBOT_VALUES_FILE" \
-  --set authguard.enabled=false
+  -f /tmp/sigbot-image-values.json -f "$SIGBOT_VALUES_FILE"
 kubectl -n sigbot-system rollout status deployment/sigbot-server --timeout=10m
 kubectl -n sigbot-system rollout status deployment/sigbot-controller --timeout=10m
 ```
@@ -63,7 +59,6 @@ AWS/GCP/Vault 使用 `bootstrap/setup-secret-{aws,gcp,vault}.sh`，共同遵循 
 
 租户 Namespace 为 `sigbot.controller.workerNamespacePrefix`（默认 `sigbot-t`）加完整租户 UUID。`sigbot.controller.tenantIds` 列出要预置的身份；安装前准备对应 Namespace 和禁用 token 自动挂载的 `sigbot-worker` ServiceAccount，Chart 只对这些 Namespace 生成限定 Role/RoleBinding。每个租户的运行时 Secret/ConfigMap 和日志 PVC 仍须单独准备，不复制平台或其他租户凭据。Worker 登记的 namespace 必须完全匹配；跨 namespace API 使用 FQDN 与明确 namespace selector。可用 `helm template` 分别渲染两个 Chart；完整部署验证由 use-case runner 负责。
 
-
 正式 Chart 默认开启 `middleware.{postgres,redis,emqx,minio,jaeger,prometheus}.enabled` 以及 `timescaledb.enabled`、`pgvector.enabled`、`grafana.enabled`。将对应开关设为 `false` 并配置 `external` 连接值，即可连接自建中间件；PostgreSQL、Redis 可引用独立准备的凭据 Secret。Case 仅提供覆盖值，不维护第二套中间件 Chart。
 
 普通业务库使用 Bitnami PostgreSQL Chart 的标准镜像；TimescaleDB 使用 Timescale 上游 Chart 与官方镜像。pgvector 使用独立的 PostgreSQL Chart 实例和 [pgvector 官方镜像](https://github.com/pgvector/pgvector#docker)，通过 `pgvector` 别名与业务 PostgreSQL 分开；此实例复用标准 Chart 模板，不与业务库共享凭据、卷或扩展初始化。
@@ -72,7 +67,18 @@ AWS/GCP/Vault 使用 `bootstrap/setup-secret-{aws,gcp,vault}.sh`，共同遵循 
 
 ## 部署设置
 
-应用配置使用 `global`、`sigbot`、`middleware`、`secrets`，各上游子 Chart 使用其标准 Values 节。应用 release 将平台部署到 `global.systemNamespace`（默认 `sigbot-system`），将 IAM 作为独立 release 部署到 `global.authguardNamespace`（默认 `sigbot-authguard-system`）；已有兼容 IAM 时跳过 IAM 的 Helm 安装命令。应用 release 的 `authguard.enabled` 保持 `false`，避免将 IAM 混入平台 Namespace。`sigbot.api.gateway.hostnames`、Authguard Application Hosts/HTTPS Return URI 和 AuthN/Web 路由使用同一真实 Origin；跨 Namespace Gateway 配置 `allowedRoutes` 和 Reference Grant。轮换 Secret 时递增 `secrets.revision`。
+Authguard 是默认启用的独立中间件依赖：`authguard.enabled=true` 随平台 Release 安装 AuthN、AuthZ、Web、Envoy Gateway 及专属 PostgreSQL/Redis，不嵌入 Sigbot 进程，也不复制 IAM 表。上游子 Chart 与平台共用 Release Namespace（默认 `sigbot-system`）；Authguard 凭据单独由 `--authguard-secret-file` bootstrap，API Adapter 通过 Secret 引用共享 AuthZ 签名密钥。已有外部 Authguard 时才显式设置 `authguard.enabled=false`，并向 Bootstrap 传 `--external-authguard`，配置对应 Gateway、验证器及 Secret 引用。
+
+`sigbot.api.gateway.hostnames`、`authguard.authguard.authn.applications` 和 AuthN/Web 路由配置为同源。登录 `/auth/login`、账户安全 `/auth/account/security` 与静态主题资源由 Gateway 转发到 Authguard Web；认证协议由 AuthN 处理。业务页右上角 `Access Management` 打开同源 `/principals`，IAM 的 Principal/Policy 页面和管理 API 由 Gateway 转到真实 Authguard 服务。管理 API 仍要求 Authguard 管理凭据，登录会话不自动等于管理权限。
+
+需要平台拥有 TLS Gateway 时，设置 `sigbot.api.gateway.{enabled,create}=true`、`tlsSecretName`、`className`、`name`，并关闭上游 `authguard.envoy_gateway.ext_authz.gateway.create`，统一使用同一 Gateway 名称。接入已有 Gateway 时保持 `create=false`。主题通过 `authguard.theme.files` 指定 Chart 内的 CSS/静态文件，`global.authguard.themeConfigMap` 和 `themeRevision` 控制挂载与更新；默认 `files/authguard-theme/sigbot.css` 只影响 `sigbot` Application。修改不可变主题资源时需递增 `themeRevision`，主题配置仍独立于 IAM 逻辑。Authguard 2.3.2 官方 Web 提供 /auth/assets/authguard-remoteEntry.js；同一入口还提供独立个人菜单项，Host 回调拥有设置、导航和退出生命周期，菜单专属 Shadow 样式保持紧凑中英与图标呈现；
+Sigbot 通过 ESM Module Federation 懒加载并共享 React 19.3.0 单例。访问管理替换工作区主体，
+保留业务 Header；远程侧栏/页面使用 Shadow DOM 隔离，语言/主题由 Host 受控 props 同步。
+/auth/management/api/* 重写至独立 AuthZ API，/api/* 继续归 Sigbot。
+主题包使用 .authguard-root[data-application-theme='sigbot'] 与 --authguard-* 变量；
+管理凭据仅在 Host 内存保留。轮换业务 Secret 时递增 `secrets.revision`。
+
+E2E 使用 `sigbot.e2e.test` 等 mock 域名、用例生成的证书和测试身份，并局部配置浏览器解析；不要求真实业务域名、宿主机 hosts 修改或预存浏览器会话。生产域名和生产凭据不写入用例。
 
 Prometheus 通过上游 `prometheus.serverFiles.prometheus.yml.scrape_configs` 配置采集；`grafana.enabled` 提供 Controller 加九组件仪表盘。管理监听保持私网。[存储与 Bootstrap 边界](../architecture/overview_CN.md#deployment-contracts)与租户中间件分离。
 

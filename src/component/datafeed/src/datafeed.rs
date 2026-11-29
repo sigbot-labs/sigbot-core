@@ -287,6 +287,11 @@ impl PolicyNewsSource {
         })
     }
 
+    pub fn with_http_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
+        self
+    }
+
     pub async fn fetch(&self) -> Result<Vec<DatafeedEvent>> {
         let span = MessageTrace::child("datafeed.policy.fetch", &self.traceparent);
         let mut response = self

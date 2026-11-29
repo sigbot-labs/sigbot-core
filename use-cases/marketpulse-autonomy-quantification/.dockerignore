@@ -1,6 +1,5 @@
-.venv
-.runtime
-reports
+**
+!deploy/
+!deploy/**
 **/__pycache__
 **/*.pyc
-.DS_Store

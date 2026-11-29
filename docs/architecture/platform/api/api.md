@@ -86,8 +86,24 @@ balances and executions are queried as component-owned projections/facts.
 Committed workflows, active clusters and immutable financial facts cannot be
 overwritten by configuration CRUD. Foreign keys still constrain deletion.
 
-The old `cfg_connection` and HTTP `connections/workers/knowledge/market/notifications/overview`
-endpoints are removed. Public operations are the ten-domain CRUD boundary;
+The old cfg_connection and connections/workers/knowledge configuration APIs remain removed.
+The ten-domain CRUD boundary also exposes domain-owned workspace views:
+
+| Route                                              | Domain behavior                                                           |
+| -------------------------------------------------- | ------------------------------------------------------------------------- |
+| GET /api/v1/overview?env=...                       | Tenant/environment execution totals and recent Runs                       |
+| GET /api/v1/market?env=...&source=...&category=... | Persisted market/news facts and trade prices                              |
+| GET /api/v1/workflows/{id}/events?env=...          | Persisted workflow messages and W3C trace context                         |
+| GET /api/v1/notifications?env=...                  | Authorized in-app deliveries and viewer-specific read receipts            |
+| POST /api/v1/notifications/read?env=...            | Idempotent acknowledgement by run_id, producer_node_id, seq and recipient |
+
+All routes use verified Authguard identity. Notification receipts are separate from delivery
+and financial facts. PostgreSQL and SQLite support these views.
+X-Sigbot-Execution-Mode selects paper (default) or live for workspace summaries,
+notifications and workflow admission. Paper also permits Backtest. A mismatched start fails
+before queuing; an active Run retains its frozen mode. Stop remains available to an authorized
+caller. The UI persistently shows the mode and confirms switching to Live.
+
 Controller and components retain their internal execution logic. Internal tables
 and sole writers are cataloged in the [overview](../../overview.md#runtime-storage).
 Baseline application and dedicated database checks are in [Build and test](../../../development/build-and-test.md#database-migrations).

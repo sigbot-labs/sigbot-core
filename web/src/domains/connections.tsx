@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { useScope } from "../lib/workspace";
 import { useState, type FormEvent } from "react";
 import { Link2, Plus, ShieldCheck, X } from "lucide-react";
@@ -32,24 +33,28 @@ export function Connections({ kind }: { kind: "datafeed" | "exchange" }) {
           "Treasury",
         ]
       : ["Binance", "IBKR", "Polymarket"];
-  const label = kind === "datafeed" ? "数据源" : "交易所";
+  const label = kind === "datafeed" ? t("数据源") : t("交易所");
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setSaving(true);
     const fields = new FormData(event.currentTarget);
     try {
-      await Api.entity(kind === "datafeed" ? "datasources" : "exchanges", String(fields.get("env")), {
-        name: fields.get("name"),
-        provider: fields.get("provider"),
-        transport: fields.get("mode"),
-        configuration: {endpoint: fields.get("endpoint")},
-        secret_ref: fields.get("secret_ref"),
-      });
+      await Api.entity(
+        kind === "datafeed" ? "datasources" : "exchanges",
+        scope.env,
+        {
+          name: fields.get("name"),
+          provider: fields.get("provider"),
+          transport: fields.get("mode"),
+          configuration: { endpoint: fields.get("endpoint") },
+          secret_ref: fields.get("secret_ref"),
+        },
+      );
       setShowForm(false);
       remote.refresh();
     } catch (error) {
-      setError(error instanceof Error ? error.message : "连接保存失败");
+      setError(error instanceof Error ? error.message : t("连接保存失败"));
     } finally {
       setSaving(false);
     }
@@ -61,13 +66,14 @@ export function Connections({ kind }: { kind: "datafeed" | "exchange" }) {
         title={label}
         description={
           kind === "datafeed"
-            ? "统一管理行情与新闻来源，通过 MCP、A2A 或 API Key 接入。"
-            : "在账户与环境边界内连接交易场所，以统一接口处理订单与成交。"
+            ? t("统一管理行情与新闻来源，通过 MCP、A2A 或 API Key 接入。")
+            : t("在账户与环境边界内连接交易场所，以统一接口处理订单与成交。")
         }
         action={
           <button className="primary-button" onClick={() => setShowForm(true)}>
             <Plus size={16} />
-            连接{label}
+            {t("连接")}
+            {label}
           </button>
         }
       />
@@ -76,7 +82,9 @@ export function Connections({ kind }: { kind: "datafeed" | "exchange" }) {
         {sources.map((provider) => {
           const connections = (remote.data.data ?? []).filter(
             (connection) =>
-              connection.provider.toLowerCase() === provider.toLowerCase(),
+              connection.provider.toLowerCase() === provider.toLowerCase() &&
+              (kind === "datafeed" ||
+                connection.transport === scope.tradingMode),
           );
           return (
             <section className="panel provider-card" key={provider}>
@@ -91,25 +99,25 @@ export function Connections({ kind }: { kind: "datafeed" | "exchange" }) {
                 <Badge
                   value={
                     connections.length
-                      ? `${connections.length} 个连接`
-                      : "未连接"
+                      ? t("{{value0}} 个连接", { value0: connections.length })
+                      : t("未连接")
                   }
                 />
               </div>
               <h2>{provider}</h2>
               <p>
                 {kind === "exchange"
-                  ? "行情 / 订单 / 执行事实"
+                  ? t("行情 / 订单 / 执行事实")
                   : /X|TruthSocial|Federal|Treasury/.test(provider)
-                    ? "新闻 / 社交动态 / 政策"
-                    : "行情 / 清算 / 资金费率"}
+                    ? t("新闻 / 社交动态 / 政策")
+                    : t("行情 / 清算 / 资金费率")}
               </p>
               <button
                 className="provider-action"
                 onClick={() => setShowForm(true)}
               >
                 <Link2 size={15} />
-                管理连接
+                {t("管理连接")}
               </button>
             </section>
           );
@@ -117,43 +125,54 @@ export function Connections({ kind }: { kind: "datafeed" | "exchange" }) {
       </div>
       <section className="panel">
         <SectionHeading
-          title="已配置的连接"
-          subtitle="凭据由服务端 Secret 管理，浏览器仅保存引用"
+          title={t("已配置的连接")}
+          subtitle={t("凭据由服务端 Secret 管理，浏览器仅保存引用")}
         />
-        {remote.data.data?.length ? (
+        {remote.data.data?.some(
+          (connection) =>
+            kind === "datafeed" || connection.transport === scope.tradingMode,
+        ) ? (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>名称 / 平台</th>
-                  <th>模式</th>
-                  <th>状态</th>
-                  <th>最近更新</th>
+                  <th>{t("名称 / 平台")}</th>
+                  <th>{t("模式")}</th>
+                  <th>{t("状态")}</th>
+                  <th>{t("最近更新")}</th>
                 </tr>
               </thead>
               <tbody>
-                {remote.data.data.map((connection) => (
-                  <tr key={connection.id}>
-                    <td>
-                      {connection.name}
-                      <small>{connection.provider}</small>
-                    </td>
-                    <td>{connection.transport}</td>
-                    <td>
-                      <Badge value="configured" />
-                    </td>
-                    <td>
-                      <DateText value={connection.updated_at} />
-                    </td>
-                  </tr>
-                ))}
+                {remote.data.data
+                  .filter(
+                    (connection) =>
+                      kind === "datafeed" ||
+                      connection.transport === scope.tradingMode,
+                  )
+                  .map((connection) => (
+                    <tr key={connection.id}>
+                      <td>
+                        {connection.name}
+                        <small>{connection.provider}</small>
+                      </td>
+                      <td>{connection.transport}</td>
+                      <td>
+                        <Badge value="configured" />
+                      </td>
+                      <td>
+                        <DateText value={connection.updated_at} />
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
         ) : (
           <Empty
-            title={`还没有已配置的${label}连接`}
-            detail="连接信息经过身份与空间权限校验，密钥不会保存在本地浏览器。"
+            title={t("还没有已配置的{{value0}}连接", { value0: label })}
+            detail={t(
+              "连接信息经过身份与空间权限校验，密钥不会保存在本地浏览器。",
+            )}
           />
         )}
       </section>
@@ -166,10 +185,13 @@ export function Connections({ kind }: { kind: "datafeed" | "exchange" }) {
             className="modal"
           >
             <div className="section-heading">
-              <h2 id="connection-title">连接{label}</h2>
+              <h2 id="connection-title">
+                {t("连接")}
+                {label}
+              </h2>
               <button
                 className="icon-button"
-                aria-label="关闭连接窗口"
+                aria-label={t("关闭连接窗口")}
                 onClick={() => setShowForm(false)}
               >
                 <X size={18} />
@@ -177,48 +199,44 @@ export function Connections({ kind }: { kind: "datafeed" | "exchange" }) {
             </div>
             <form onSubmit={save}>
               <label>
-                连接名称
+                {t("连接名称")}
                 <input
                   required
                   name="name"
                   autoFocus
-                  placeholder="例如：市场观察数据源"
+                  placeholder={t("例如：市场观察数据源")}
                 />
               </label>
               <div className="form-grid">
                 <label>
-                  平台
-                  <select name="provider">
+                  {t("平台")}
+                  <select name="provider" aria-label={t("平台")}>
                     {sources.map((source) => (
                       <option key={source}>{source}</option>
                     ))}
                   </select>
                 </label>
                 <label>
-                  接入模式
-                  <select name="mode">
-                    {(kind === "datafeed"
-                      ? ["MCP", "A2A", "API_KEY"]
-                      : ["live", "paper", "backtest"]
-                    ).map((mode) => (
-                      <option key={mode}>{mode}</option>
-                    ))}
-                  </select>
+                  {t("接入模式")}
+                  {kind === "datafeed" ? (
+                    <select name="mode" aria-label={t("接入模式")}>
+                      {["MCP", "A2A", "API_KEY"].map((mode) => (
+                        <option key={mode}>{mode}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input name="mode" value={scope.tradingMode} readOnly />
+                  )}
                 </label>
               </div>
               <div className="form-grid">
                 <label>
-                  部署环境
-                  <select name="env">
-                    <option value="dev">DEV</option>
-                    <option value="sit">SIT</option>
-                    <option value="uat">UAT</option>
-                    <option value="prod">PROD</option>
-                  </select>
+                  {t("部署环境")}
+                  <input value={scope.env.toUpperCase()} readOnly />
                 </label>
               </div>
               <label>
-                服务地址
+                {t("服务地址")}
                 <input
                   name="endpoint"
                   type="url"
@@ -227,16 +245,16 @@ export function Connections({ kind }: { kind: "datafeed" | "exchange" }) {
                 />
               </label>
               <label>
-                凭据 Secret 引用
+                {t("凭据 Secret 引用")}
                 <input
                   name="secret_ref"
-                  placeholder="secret://名称/键"
+                  placeholder={t("secret://名称/键")}
                   required
                 />
               </label>
               <p className="form-note">
                 <ShieldCheck size={15} />
-                请填写已由运维配置的 Secret 引用。
+                {t("请填写已由运维配置的 Secret 引用。")}
               </p>
               {error && (
                 <p className="form-error" role="alert">
@@ -244,7 +262,7 @@ export function Connections({ kind }: { kind: "datafeed" | "exchange" }) {
                 </p>
               )}
               <button className="primary-button" disabled={saving}>
-                {saving ? "正在保存…" : "保存连接"}
+                {saving ? t("正在保存…") : t("保存连接")}
               </button>
             </form>
           </section>

@@ -27,6 +27,7 @@ struct QueryFixture {
 
 impl QueryFixture {
     async fn create() -> anyhow::Result<Self> {
+        let endpoint = std::env::var("MARKETPULSE_MARKET_URL").ok();
         let pool = sqlx::PgPool::connect(&std::env::var("MARKETPULSE_DATABASE_URL")?).await?;
         let scope = MessageScope {
             env: format!("e2e-active-query-{}", Utc::now().timestamp_micros()),
@@ -61,8 +62,8 @@ impl QueryFixture {
             (
                 "active_sources",
                 json!([
-                    {"source":"binance","provider":"binance_spot","symbols":{"HYPEUSDC":"HYPEUSDC"}},
-                    {"source":"hyperliquid","provider":"hyperliquid_spot","symbols":{"HYPEUSDC":"@107"}}
+                    {"source":"binance","provider":"binance_spot","symbols":{"HYPEUSDC":"HYPEUSDC"},"endpoint":endpoint},
+                    {"source":"hyperliquid","provider":"hyperliquid_spot","symbols":{"HYPEUSDC":"@107"},"endpoint":endpoint}
                 ])
                 .to_string(),
             ),

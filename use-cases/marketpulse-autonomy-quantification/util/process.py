@@ -81,6 +81,10 @@ class E2EProcessHelper:
                 evidence = self.context.evidence("deployment-stderr.log", result.stderr)
                 raise RuntimeError(f"Compose deployment failed; inspect {evidence}")
             # Commands never contain credentials. Do not log rendered Secret documents.
+            if input_text is None:
+                self.context.evidence(
+                    "deployment-command-failure.log", result.stdout + result.stderr
+                )
             raise RuntimeError(
                 f"deployment command failed ({result.returncode}): {shlex.join(argv)}"
             )

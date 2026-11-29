@@ -58,9 +58,9 @@ jobs:
         run: make fmt lint
       - name: Install Chromium
         run: cd web && npx playwright install --with-deps chromium
-      - name: Run all module unit tests and real UI screenshots
+      - name: Run Rust and Python module unit tests
         id: test
-        run: make test
+        run: make test-rust test-python
       - name: Prepare coordinated product and integration-test binaries
         id: e2e-build
         run: |
@@ -69,10 +69,20 @@ jobs:
           make case-images
       - name: Run the Marketpulse Docker E2E matrix
         id: e2e-docker
-        run: make e2e-docker E2E_ARGS='--reuse-build --cleanup-after-run'
+        run: make e2e-docker E2E_ARGS='--reuse-build'
+      - name: Run product browsers against the real Docker Gateway
+        id: web
+        if: ${{ !cancelled() && steps.e2e-docker.outcome == 'success' }}
+        run: |
+          mapfile -t gateway < <("$PYTHON" -c 'import yaml; c=yaml.safe_load(open("use-cases/marketpulse-autonomy-quantification/deploy/sigbot/config/config.yaml"))["deployment"]["authguard"]; print(c["domain"]); print("https://{}:{}".format(c["domain"], c["gateway_port"]))')
+          SIGBOT_WEB_TEST_HOST="${gateway[0]}" SIGBOT_WEB_URL="${gateway[1]}" SIGBOT_WEB_TEST_INSECURE_TLS=true make test-web
+      - name: Release Docker resources before Kubernetes
+        id: docker-cleanup
+        if: ${{ always() && steps.e2e-build.outcome == 'success' }}
+        run: "$PYTHON use-cases/marketpulse-autonomy-quantification/runner.py --deployer docker --reuse-environment --reuse-build --cleanup"
       - name: Prepare Kubernetes
         id: k3s
-        if: ${{ !cancelled() && steps.e2e-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.e2e-build.outcome == 'success' && steps.docker-cleanup.outcome == 'success' }}
         run: |
           curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644
           kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml wait --for=condition=Ready node --all --timeout=180s
@@ -109,6 +119,12 @@ jobs:
             use-cases/marketpulse-autonomy-quantification/reports/**/round-*.json
             use-cases/marketpulse-autonomy-quantification/reports/**/*.log
             use-cases/marketpulse-autonomy-quantification/reports/**/*.png
+            use-cases/marketpulse-autonomy-quantification/reports/**/ui-screenshots.html
+            use-cases/marketpulse-autonomy-quantification/reports/**/frontend-images.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/authguard-release.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/sigbot-image.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/gateway-requests.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/federation.json
           if-no-files-found: ignore
   report:
     name: Report all PR stages

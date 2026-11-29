@@ -11,6 +11,12 @@ BUILD_JOBS ?= 2
 CARGO_ARGS ?=
 E2E_ARGS ?=
 E2E_TIMEOUT ?= 600
+ifeq ($(OS),Windows_NT)
+E2E_PYTHON ?= $(abspath use-cases/marketpulse-autonomy-quantification/.venv/Scripts/python.exe)
+else
+E2E_PYTHON ?= $(abspath use-cases/marketpulse-autonomy-quantification/.venv/bin/python)
+endif
+export E2E_PYTHON
 RELEASE_DIR ?= dist
 HELM_CHART := deploy/helm/sigbot
 COMPOSE_FILE := deploy/docker/docker-compose.yaml
@@ -41,7 +47,7 @@ BUILD_PROXY := $(or $(HTTPS_PROXY),$(https_proxy),$(HTTP_PROXY),$(http_proxy))
 PROXY_ARGS = $(if $(BUILD_PROXY),--network=host --build-arg HTTPS_PROXY='$(BUILD_PROXY)' --build-arg HTTP_PROXY='$(BUILD_PROXY)' --build-arg NO_PROXY='$(NO_PROXY)',)
 IMAGE_SETUP = eval "$$($(PYTHON) use-cases/marketpulse-autonomy-quantification/util/images.py --source '$(IMAGE_SOURCE)' --version '$(VERSION)')"
 PROFILE_ARG = $(if $(filter dev,$(CARGO_PROFILE)),,--profile $(CARGO_PROFILE))
-.PHONY: case-images help image-source rust-target-guard web-deps web-test-deps build build-rust build-web build-image build-runtime-image build-web-image docker-up docker-down docker-logs fmt lint lint-rust lint-web lint-helm test test-rust test-python test-web e2e e2e-docker e2e-k8s package-chart release clean
+.PHONY: case-images help image-source rust-target-guard web-deps web-test-deps build build-rust build-web build-image build-runtime-image build-web-image docker-up docker-down docker-logs fmt lint lint-rust lint-web lint-helm test test-rust test-python test-web e2e-deps e2e e2e-docker e2e-k8s package-chart release clean
 .NOTPARALLEL:
 E2E_BUILD = $(if $(filter --reuse-build --skip-build,$(E2E_ARGS)),,build)
 
@@ -97,12 +103,16 @@ lint-helm:
 	$(PYTHON) use-cases/marketpulse-autonomy-quantification/runner.py --scenario infrastructure --render-only --reuse-build --timeout '$(E2E_TIMEOUT)'
 
 test: test-rust test-python test-web
-test-rust:
+e2e-deps:
+	$(PYTHON) use-cases/marketpulse-autonomy-quantification/runner.py --prepare-dependencies
+test-rust: e2e-deps
 	@$(MAKE) --no-print-directory rust-target-guard
-	$(CARGO) test --locked --workspace --no-fail-fast $(CARGO_ARGS)
+	PYTHONPATH="$$("$(E2E_PYTHON)" -c 'import os, site; print(os.pathsep.join([*site.getsitepackages(), os.environ.get("PYTHONPATH", "")]))')" $(CARGO) test --locked --workspace --no-fail-fast $(CARGO_ARGS)
 test-python:
 	$(PYTHON) -m unittest discover -s .github/scripts -p '*_test.py' -v
-test-web: web-test-deps
+test-web:
+	@test -n "$(SIGBOT_WEB_URL)" || { echo "test-web requires SIGBOT_WEB_URL for a deployed business Gateway; prepare it with the case runner."; exit 1; }
+	$(MAKE) --no-print-directory web-test-deps
 	cd web && $(NPM) run build && $(NPM) test
 
 case-images:
@@ -116,7 +126,7 @@ e2e-k8s: $(E2E_BUILD)
 
 package-chart: lint-helm
 	mkdir -p '$(RELEASE_DIR)'
-	helm package '$(HELM_CHART)' --destination '$(RELEASE_DIR)' --version '$(VERSION)' --app-version '$(VERSION)'
+	$(E2E_PYTHON) build/helm.py --chart '$(HELM_CHART)' --destination '$(RELEASE_DIR)' --version '$(VERSION)'
 release: build-image package-chart
 	@set -eu; $(IMAGE_SETUP); $(CONTAINER_CLI) push "$$SIGBOT_IMAGE"; $(CONTAINER_CLI) push "$$SIGBOT_WEB_IMAGE"
 	helm push '$(RELEASE_DIR)/sigbot-$(VERSION).tgz' oci://ghcr.io/wl4g/charts

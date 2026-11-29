@@ -1,7 +1,52 @@
 fullnameOverride: sigbot
+authguard:
+  enabled: true
+  envoy_gateway:
+    enabled: true
+    deployment:
+      replicas: 1
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: 500m, memory: 256Mi}
+    ext_authz:
+      enabled: true
+      gateway:
+        create: false
+      authnRoute:
+        enabled: true
+  authguard:
+    authn:
+      replicaCount: 1
+      disruptionBudget:
+        enabled: false
+    authz:
+      disruptionBudget:
+        enabled: false
+    web:
+      replicaCount: 1
+      route:
+        enabled: true
+  redis_cluster:
+    cluster:
+      nodes: 3
+      replicas: 0
+    redis:
+      resources:
+        requests: {cpu: 25m, memory: 32Mi}
+        limits: {cpu: 300m, memory: 128Mi}
+  postgresql:
+    primary:
+      persistence:
+        enabled: false
+      resources:
+        requests: {cpu: 25m, memory: 64Mi}
+        limits: {cpu: 500m, memory: 256Mi}
+      livenessProbe:
+        timeoutSeconds: 5
+      readinessProbe:
+        timeoutSeconds: 5
 global:
   systemNamespace: e2e-sigbot-system
-  authguardNamespace: e2e-sigbot-authguard-system
 middleware:
   postgres:
     enabled: true
@@ -22,7 +67,7 @@ secrets:
 sigbot:
   api:
     gateway:
-      namespace: e2e-sigbot-authguard-system
+      namespace: ''
     protocols:
       a2a:
         enabled: false
@@ -103,6 +148,8 @@ pgvector:
         cpu: 500m
         memory: 256Mi
 timescaledb:
+  curlImage:
+    pullPolicy: IfNotPresent
   secrets:
     credentialsSecretName: marketpulse-runtime-timescaledb
   persistentVolumes:

@@ -15,7 +15,7 @@ maintainers:
   email: jameswong1376@gmail.com
 dependencies:
 - name: authguard
-  version: 1.0.2
+  version: 2.3.2
   repository: oci://ghcr.io/wl4g/charts
   condition: authguard.enabled
 - name: postgresql

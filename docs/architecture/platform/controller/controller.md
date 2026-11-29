@@ -57,14 +57,15 @@ egress. Controller applies NetworkPolicy before Deployment and aborts a Pod
 creation/update if policy application fails. Modes, runtime exceptions and CNI
 requirements are defined by the [Strategy network policy](../../component/strategy/strategy.md#strategy-service-pod-network-policy).
 
-Platform HTTP/A2A API, Controller and Web run in `sigbot-system`. Authguard
-IAM/Gateway uses its own release in `sigbot-authguard-system`. Worker namespaces
+Platform HTTP/A2A API, Controller, Web and the default independent Authguard
+middleware services share the static Helm release namespace `sigbot-system`.
+An explicitly external IAM deployment may be managed independently. Worker namespaces
 MUST equal `services.platform.controller.workers.namespace_prefix` (default
 `sigbot-t`) plus the complete `tenant_id`. Controller validates this before
 connecting, preparing or deploying, rejecting platform/other-tenant placement.
 Tenant IDs are UUIDs and are neither truncated nor mapped to numeric aliases.
-E2E adds `e2e-`: `e2e-sigbot-system`, `e2e-sigbot-authguard-system` and
-`e2e-sigbot-t<tenant_id>`. Trusted deployment bootstrap pre-provisions namespaces,
+E2E adds `e2e-`: `e2e-sigbot-system` and `e2e-sigbot-t<tenant_id>`.
+An empty IAM namespace is never counted as a deployed service. Trusted deployment bootstrap pre-provisions namespaces,
 tenant runtime Secrets/ConfigMaps, ServiceAccounts and RoleBindings. Controller
 receives no cluster-wide or namespace-creation permissions.
 

@@ -159,6 +159,8 @@ class ProductServices:
                         )
                 variables[key] = value
         hosts = [
+            "mock-market-api",
+            "mock-policy-api",
             "localhost",
             "127.0.0.1",
             "postgres",
@@ -268,7 +270,7 @@ class ProductServices:
                 "run_id": self.configuration.run_id,
                 "processes": records,
                 "mode": self.configuration.mode,
-                "execution": "official SIGBOT_IMAGE; isolated component workloads; live public Binance facts",
+                "execution": "official SIGBOT_IMAGE; isolated component workloads; explicit external Binance API fixture through the production SDK",
             }
         except BaseException:
             self.stop(self.manifest)

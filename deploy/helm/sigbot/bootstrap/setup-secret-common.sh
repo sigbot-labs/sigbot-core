@@ -7,11 +7,12 @@ readonly SECRET_TEMPLATE="${BOOTSTRAP_DIR}/sigbot-secret.env.example"
 
 SIGBOT_RELEASE="${SIGBOT_RELEASE:-sigbot}"
 SIGBOT_NAMESPACE="${SIGBOT_NAMESPACE:-sigbot-system}"
-SIGBOT_AUTHGUARD_NAMESPACE="${SIGBOT_AUTHGUARD_NAMESPACE:-sigbot-authguard-system}"
+SIGBOT_AUTHGUARD_NAMESPACE="${SIGBOT_AUTHGUARD_NAMESPACE:-}"
 SIGBOT_SECRET_NAME="${SIGBOT_SECRET_NAME:-sigbot-runtime}"
 SIGBOT_SECRET_FILE="${SIGBOT_SECRET_FILE:-${PWD}/sigbot-secrets.env}"
 SIGBOT_WORKER_SECRET_FILE="${SIGBOT_WORKER_SECRET_FILE:-}"
 SIGBOT_AUTHGUARD_SECRET_FILE="${SIGBOT_AUTHGUARD_SECRET_FILE:-}"
+SIGBOT_EXTERNAL_AUTHGUARD=false
 SIGBOT_SKIP_KUBERNETES_MIRROR="${SIGBOT_SKIP_KUBERNETES_MIRROR:-false}"
 SIGBOT_DRY_RUN=false
 
@@ -25,11 +26,12 @@ print_common_options() {
 Common options:
   --release NAME                Helm release (default: sigbot).
   --namespace NAME              Platform namespace (default: sigbot-system).
-  --authguard-namespace NAME    IAM namespace (default: sigbot-authguard-system).
+  --authguard-namespace NAME    External IAM namespace (default: platform namespace).
   --secret-name NAME            Runtime Secret name (default: sigbot-runtime).
   --secret-file PATH            Filled Sigbot env-file.
   --worker-secret-file PATH     Optional controller worker credential env-file.
-  --authguard-secret-file PATH  Optional AuthGuard credential env-file.
+  --authguard-secret-file PATH  Required bundled Authguard credential env-file.
+  --external-authguard          Use an independently managed Authguard deployment.
   --skip-kubernetes-mirror      Do not mirror local files to Kubernetes Secrets.
   --dry-run                     Validate and print intended targets only.
 EOF
@@ -45,6 +47,7 @@ parse_common_args() {
       --secret-file) need_value "$1" "${2:-}"; SIGBOT_SECRET_FILE="$2"; shift 2 ;;
       --worker-secret-file) need_value "$1" "${2:-}"; SIGBOT_WORKER_SECRET_FILE="$2"; shift 2 ;;
       --authguard-secret-file) need_value "$1" "${2:-}"; SIGBOT_AUTHGUARD_SECRET_FILE="$2"; shift 2 ;;
+      --external-authguard) SIGBOT_EXTERNAL_AUTHGUARD=true; shift ;;
       --skip-kubernetes-mirror) SIGBOT_SKIP_KUBERNETES_MIRROR=true; shift ;;
       --dry-run) SIGBOT_DRY_RUN=true; shift ;;
       -h|--help) print_common_options; exit 0 ;;
@@ -72,7 +75,16 @@ validate_secrets() {
     grep -q "^${key}=" "$SIGBOT_SECRET_FILE" || die "required key is missing: $key"
   done
   [[ -z "$SIGBOT_WORKER_SECRET_FILE" ]] || validate_env_file "$SIGBOT_WORKER_SECRET_FILE"
-  [[ -z "$SIGBOT_AUTHGUARD_SECRET_FILE" ]] || validate_env_file "$SIGBOT_AUTHGUARD_SECRET_FILE"
+  if [[ "$SIGBOT_EXTERNAL_AUTHGUARD" == false ]]; then
+    [[ -n "$SIGBOT_AUTHGUARD_SECRET_FILE" ]] || die "bundled Authguard requires --authguard-secret-file; use --external-authguard only with authguard.enabled=false"
+    [[ "${SIGBOT_AUTHGUARD_NAMESPACE:-$SIGBOT_NAMESPACE}" == "$SIGBOT_NAMESPACE" ]] || die "bundled Authguard uses the platform release namespace"
+  fi
+  if [[ -n "$SIGBOT_AUTHGUARD_SECRET_FILE" ]]; then
+    validate_env_file "$SIGBOT_AUTHGUARD_SECRET_FILE"
+    for key in AUTHGUARD__STORAGE__POSTGRES__PASSWORD AUTHGUARD__CACHE__REDIS__PASSWORD AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY AUTHGUARD__AUTHZ__API__TOKEN AUTHGUARD__AUTHN__TOKEN__PRIVATE_KEY_B64; do
+      grep -q "^${key}=" "$SIGBOT_AUTHGUARD_SECRET_FILE" || die "required Authguard key is missing: $key"
+    done
+  fi
 }
 
 apply_secret() {
@@ -128,8 +140,8 @@ sync_kubernetes_secrets() {
   rm -f "$timescale_payload"
   [[ -z "$SIGBOT_WORKER_SECRET_FILE" ]] || apply_secret sigbot-workers "$SIGBOT_WORKER_SECRET_FILE"
   if [[ -n "$SIGBOT_AUTHGUARD_SECRET_FILE" ]]; then
-    ensure_kubernetes_namespace "$SIGBOT_AUTHGUARD_NAMESPACE"
-    apply_secret authguard-secrets "$SIGBOT_AUTHGUARD_SECRET_FILE" "$SIGBOT_AUTHGUARD_NAMESPACE"
+    ensure_kubernetes_namespace "${SIGBOT_AUTHGUARD_NAMESPACE:-$SIGBOT_NAMESPACE}"
+    apply_secret authguard-secrets "$SIGBOT_AUTHGUARD_SECRET_FILE" "${SIGBOT_AUTHGUARD_NAMESPACE:-$SIGBOT_NAMESPACE}"
   fi
   log "Kubernetes Secret mirror is ready"
 }

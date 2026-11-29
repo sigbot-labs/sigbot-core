@@ -81,6 +81,7 @@ class RuntimeDeployment:
         services = {}
         for spec in specs:
             name = spec["name"]
+            spec["environment"]["SSL_CERT_FILE"] = "/etc/sigbot/market-ca.crt"
             env_file = self.directory / (name + ".env")
             with env_file.open("w") as stream:
                 os.chmod(env_file, 0o600)
@@ -112,6 +113,7 @@ class RuntimeDeployment:
                 "volumes": [
                     f"{self.data_directory}:{self.data_directory}",
                     f"{self.directory / (name + '.yaml')}:{self.directory / (name + '.yaml')}:ro",
+                    f"{self.context.root / '.runtime/market-tls/ca.crt'}:/etc/sigbot/market-ca.crt:ro",
                 ],
                 "mem_limit": "512m",
                 "cpus": "0.5",
@@ -181,9 +183,16 @@ class RuntimeDeployment:
                     "labels": labels,
                 },
                 "data": {
-                    spec["name"]
-                    + ".yaml": (self.directory / (spec["name"] + ".yaml")).read_text()
-                    for spec in specs
+                    "market-ca.crt": (
+                        self.context.root / ".runtime/market-tls/ca.crt"
+                    ).read_text(),
+                    **{
+                        spec["name"]
+                        + ".yaml": (
+                            self.directory / (spec["name"] + ".yaml")
+                        ).read_text()
+                        for spec in specs
+                    },
                 },
             }
         )
@@ -215,6 +224,12 @@ class RuntimeDeployment:
                     "imagePullPolicy": "IfNotPresent",
                     "command": ["/usr/bin/tini", "-s", "--", "/bin/sh", "-c", script],
                     "env": [
+                        {
+                            "name": "SSL_CERT_FILE",
+                            "value": "/run/e2e/config/market-ca.crt",
+                        }
+                    ]
+                    + [
                         {
                             "name": key,
                             "valueFrom": {

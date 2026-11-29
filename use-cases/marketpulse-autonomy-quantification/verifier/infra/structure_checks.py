@@ -76,6 +76,7 @@ class E2ES00StructureVerifier(BaseVerifier):
             assert (root / filename).is_file(), f"missing required file: {filename}"
         for obsolete in (
             "e2e",
+            "tests",
             "common",
             "deploy/deployer",
             "deploy/component",
@@ -221,7 +222,6 @@ class E2ES00StructureVerifier(BaseVerifier):
             "docker-compose.yaml",
         }
         assert not (root / "config").exists()
-        assert not (root / "tests").exists()
         for name in ("mock-common", "mock_api.py", "images.py"):
             assert not (root / "deploy" / name).exists()
         for name in ("Dockerfile", "Dockerfile.dockerignore"):

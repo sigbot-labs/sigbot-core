@@ -8,7 +8,7 @@
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | YAML 无效或配置缺失          | 使用 `sigbot <module> --config <path>`。未知/重复字段、旧别名会失败，程序不隐式加载 `.env`；使用规范 `SIGBOT__...` 覆盖和中央 Secret 引用。                                                           |
 | API 拒绝监听、401 或 403     | 按[身份契约](../architecture/platform/api/api_CN.md#iam)检查 Verifier Secret、签名/有效期、Action/Path/Tenant 和领域 Grant；Deny 优先，未签名内部 Header 不能授权。                                   |
-| 登录跳转或认证 Web 链路失败  | 核对真实同源 Gateway/Application 域名、TLS、Return URI 和 Authguard 路由；`web-full` 需要真实浏览器 Storage State，签名 Fixture 和公开截图不能代替 Hosted Login。                                     |
+| 登录跳转或认证 Web 链路失败  | 核对 Gateway/Application 域名、TLS、Return URI 和 Authguard 路由。E2E `web` 自动生成 mock 域名、CA 和真实 Authguard 用户，再由 Playwright 登录，无需已有浏览器 Storage State。                   |
 | 平台健康但租户组件未启动     | 检查持久不可变 Run、匹配的 `cluster_info`、Worker 就绪/容量、Ownership Label 与 [Controller 前置条件](../architecture/platform/controller/controller_CN.md)；停止单个 Workflow 会保留共享中间件数据。 |
 | Pod Pending 或 Worker 不健康 | 检查节点就绪/磁盘压力、Namespace、ServiceAccount、Runtime Secret、Egress 与 PVC；不要移除调度保护。Controller 不创建远端 Secret/Namespace，也不接管外部对象。                                         |
 | 镜像拉取失败                 | 核对 `make image-source`、真实 Tag/Digest 与仓库权限。Aliyun 模式拒绝外部镜像，打包/渲染不能证明镜像可拉取；使用既定跳板流程，SSH Host Key 变化须由运维核验。                                         |

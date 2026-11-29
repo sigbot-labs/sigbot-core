@@ -1,7 +1,9 @@
 //! Tenant-scoped workflow lifecycle. Identity is explicit, never ambient.
+use crate::config::config::StorageProvider;
 use crate::context::identity::RequestIdentity;
 use crate::context::state::SigbotState;
 use crate::modules::workflow::storage::postgres::WorkflowPostgresRepository;
+use crate::modules::workflow::storage::sqlite::WorkflowSQLiteRepository;
 use anyhow::ensure;
 use anyhow::Error;
 use anyhow::Result;
@@ -28,9 +30,16 @@ pub trait IWorkflowHandler: Send + Sync {
     async fn find_stop_jobs(&self) -> Result<Vec<WorkflowInfo>>;
     async fn update_status(&self, workflow_id: Uuid, status: JobStatus) -> Result<u64>;
     async fn update_node_status(&self, workflow_id: Uuid, node_id: i64, status: JobStatus) -> Result<u64>;
-    async fn overview(&self, env: &str) -> Result<Value>;
+    async fn overview(&self, env: &str, mode: Option<sigbot_types::exchange::mode::ExecutionMode>) -> Result<Value>;
     async fn events(&self, env: &str, workflow_id: Uuid) -> Result<Vec<Value>>;
     async fn request_run(&self, env: &str, workflow_id: Uuid, start: bool) -> Result<Uuid>;
+    async fn request_run_in_mode(
+        &self,
+        env: &str,
+        workflow_id: Uuid,
+        start: bool,
+        mode: Option<sigbot_types::exchange::mode::ExecutionMode>,
+    ) -> Result<Uuid>;
 }
 
 pub struct WorkflowHandler {
@@ -351,10 +360,16 @@ impl IWorkflowHandler for WorkflowHandler {
         Ok(1)
     }
 
-    async fn overview(&self, env: &str) -> Result<Value> {
+    async fn overview(&self, env: &str, mode: Option<sigbot_types::exchange::mode::ExecutionMode>) -> Result<Value> {
         let tenant_id = self.authorize_scope(env, None)?;
-        let pool = self.state.postgres_pool().await?;
-        let mut result = WorkflowPostgresRepository::overview(&pool, tenant_id, env).await?;
+        let mut result = match self.state.config.storage.provider {
+            StorageProvider::Postgres => {
+                WorkflowPostgresRepository::overview(&self.state.postgres_pool().await?, tenant_id, env, mode).await?
+            }
+            StorageProvider::SQLite => {
+                WorkflowSQLiteRepository::overview(&self.state.sqlite_pool().await?, tenant_id, env, mode).await?
+            }
+        };
         if let (Some(identity), Some(runs)) = (&self.identity, result["recent_runs"].as_array_mut()) {
             runs.retain(|run| {
                 run["workflow_id"]
@@ -368,11 +383,28 @@ impl IWorkflowHandler for WorkflowHandler {
 
     async fn events(&self, env: &str, workflow_id: Uuid) -> Result<Vec<Value>> {
         let tenant_id = self.authorize_scope(env, Some(workflow_id))?;
-        let pool = self.state.postgres_pool().await?;
-        WorkflowPostgresRepository::events(&pool, tenant_id, env, workflow_id).await
+        match self.state.config.storage.provider {
+            StorageProvider::Postgres => {
+                WorkflowPostgresRepository::events(&self.state.postgres_pool().await?, tenant_id, env, workflow_id)
+                    .await
+            }
+            StorageProvider::SQLite => {
+                WorkflowSQLiteRepository::events(&self.state.sqlite_pool().await?, tenant_id, env, workflow_id).await
+            }
+        }
     }
 
     async fn request_run(&self, env: &str, workflow_id: Uuid, start: bool) -> Result<Uuid> {
+        self.request_run_in_mode(env, workflow_id, start, None).await
+    }
+
+    async fn request_run_in_mode(
+        &self,
+        env: &str,
+        workflow_id: Uuid,
+        start: bool,
+        mode: Option<sigbot_types::exchange::mode::ExecutionMode>,
+    ) -> Result<Uuid> {
         let tenant_id = self.authorize_scope(env, Some(workflow_id))?;
         let principal = self
             .principal_id
@@ -380,6 +412,6 @@ impl IWorkflowHandler for WorkflowHandler {
             .filter(|value| !value.is_empty())
             .ok_or_else(|| Error::msg("explicit workflow principal required"))?;
         let pool = self.state.postgres_pool().await?;
-        WorkflowPostgresRepository::request_run(&pool, tenant_id, env, workflow_id, principal, start).await
+        WorkflowPostgresRepository::request_run(&pool, tenant_id, env, workflow_id, principal, start, mode).await
     }
 }

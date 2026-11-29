@@ -7,11 +7,11 @@
     "decision",
     "execution-settlement",
     "delivery-audit",
-    "recovery-replay",
-    "web",
     "otel-metrics",
     "otel-tracing",
-    "otel-logs"
+    "otel-logs",
+    "recovery-replay",
+    "web"
   ],
   "kubernetes": [
     "infrastructure",
@@ -21,10 +21,10 @@
     "decision",
     "execution-settlement",
     "delivery-audit",
-    "recovery-replay",
-    "web",
     "otel-metrics",
     "otel-tracing",
-    "otel-logs"
+    "otel-logs",
+    "recovery-replay",
+    "web"
   ]
 }

@@ -372,7 +372,7 @@ class GroupPipelineVerifier:
                 "compensation_intents": 1,
                 "duplicate_financial_effects": 0,
                 "runtime_manifest": str(services.manifest),
-                "coverage": "same-venue two-account compensation with real Binance facts and product BacktestExchange; not cross-venue acceptance",
+                "coverage": "same-venue two-account compensation with explicit external Binance API fixture and product BacktestExchange; not cross-venue acceptance",
             }
         finally:
             ProductServices.stop(services.manifest, backend=self.context.deployer)

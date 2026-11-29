@@ -1,0 +1,1 @@
+-- No business data is inserted by this migration.

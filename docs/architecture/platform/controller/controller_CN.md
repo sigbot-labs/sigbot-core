@@ -46,12 +46,12 @@ Strategy Pod 的网络规则由 `services.component.strategy.policy.network` 统
 之前应用 NetworkPolicy，失败时不启动或更新 Pod；具体模式、运行时通信例外和 CNI
 要求见 [Strategy 网络策略](../../component/strategy/strategy_CN.md#strategy-服务-pod-网络策略)。
 
-平台 API（HTTP/A2A）、Controller、Web 部署在 `sigbot-system`，Authguard IAM/Gateway
-使用独立 release 和 `sigbot-authguard-system`。Worker 的 Namespace 必须等于
+平台 API（HTTP/A2A）、Controller、Web 及默认启用的 Authguard 独立中间件服务
+由同一静态 Helm Release 部署在 `sigbot-system`；外部 IAM 可显式独立管理。Worker 的 Namespace 必须等于
 `services.platform.controller.workers.namespace_prefix`（默认 `sigbot-t`）加完整
 `tenant_id`；Controller 在连接/准备及部署前校验，拒绝放到平台或其他租户 Namespace。
 本项目 Tenant ID 是 UUID，不截断或另外映射为数字。E2E 只在名称前增加 `e2e-`，
-分别为 `e2e-sigbot-system`、`e2e-sigbot-authguard-system`、`e2e-sigbot-t<tenant_id>`。
+分别为 `e2e-sigbot-system`、`e2e-sigbot-t<tenant_id>`；不以空 IAM Namespace 代替服务部署。
 Namespace、租户运行时 Secret/ConfigMap、ServiceAccount 与 RoleBinding 由受信任的
 部署 Bootstrap 预置；Controller 不因此获得集群范围或 Namespace 创建权限。
 

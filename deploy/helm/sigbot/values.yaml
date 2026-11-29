@@ -1,6 +1,5 @@
 global:
   systemNamespace: sigbot-system
-  authguardNamespace: sigbot-authguard-system
   imageSource: global
   imageRegistry: ''
   imagePullSecrets: []
@@ -10,6 +9,9 @@ global:
   affinity: {}
   podAnnotations: {}
   podLabels: {}
+  authguard:
+    themeConfigMap: '{{ .Release.Name }}-authguard-theme-{{ .Values.global.authguard.themeRevision }}'
+    themeRevision: '3'
   security:
     allowInsecureImages: true
 sigbot:
@@ -68,8 +70,17 @@ sigbot:
       tls: []
     gateway:
       enabled: false
+      create: false
       name: authguard
-      namespace: sigbot-authguard-system
+      className: authguard
+      controllerName: gateway.envoyproxy.io/gatewayclass-controller
+      envoyDeploymentName: ''
+      listenerPort: 8443
+      tlsSecretName: ''
+      authguardService: ''
+      accessManagement:
+        enabled: true
+      namespace: ''
       hostnames: []
   controller:
     enabled: true
@@ -178,22 +189,27 @@ secrets:
   workerExistingSecret: sigbot-workers
   revision: '1'
 authguard:
-  enabled: false
+  enabled: true
+  theme:
+    files: files/authguard-theme/*
   authguard:
     authn:
       image:
         repository: ghcr.io/wl4g/authguard
-        tag: 1.0.2
+        tag: 2.3.2
         pullPolicy: IfNotPresent
     authz:
+      networkPolicy:
+        apiPodSelector:
+          app.kubernetes.io/name: envoy
       image:
         repository: ghcr.io/wl4g/authguard
-        tag: 1.0.2
+        tag: 2.3.2
         pullPolicy: IfNotPresent
     web:
       image:
         repository: ghcr.io/wl4g/authguard-web
-        tag: 1.0.2
+        tag: 2.3.2
         pullPolicy: IfNotPresent
   envoy_gateway:
     global:
@@ -218,9 +234,9 @@ authguard:
     existingSecretPasswordKey: AUTHGUARD__CACHE__REDIS__PASSWORD
   postgresql:
     image:
-      registry: docker.io/bitnami
-      repository: postgresql
-      tag: '18.3'
+      registry: registry-1.docker.io
+      repository: bitnami/postgresql
+      tag: latest
       digest: ''
     auth:
       existingSecret: authguard-secrets

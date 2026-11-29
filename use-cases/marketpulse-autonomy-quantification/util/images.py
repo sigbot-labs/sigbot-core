@@ -79,6 +79,7 @@ class E2EImagesDefinitions:
         image = cls.catalog().image_fields(reference)
         if path in {
             "timescaledb.image",
+            "timescaledb.curlImage",
             "emqx.image",
             "minio.image",
             "prometheus.server.image",
@@ -97,7 +98,11 @@ class E2EImagesDefinitions:
         from util.docker import E2EDockerDeployer
 
         engine = E2EDockerDeployer.Engine().arguments()
-        helper = Path.home() / "mirror-pull.sh"
+        helper = (
+            Path(os.environ.get("MIRROR_PULL_HELPER", Path.home() / "mirror-pull.sh"))
+            .expanduser()
+            .resolve()
+        )
         for reference in dict.fromkeys(references):
             expected = (
                 "linux/arm64"
@@ -111,9 +116,11 @@ class E2EImagesDefinitions:
                 )
             except RuntimeError:
                 if not helper.is_file():
-                    raise RuntimeError(
-                        f"missing image {reference}; required mirror helper is unavailable: {helper}"
-                    ) from None
+                    process.command(
+                        engine + ["pull", "--platform", expected, reference]
+                    )
+                    cls.verify_local(process, engine, reference, expected)
+                    continue
                 source_reference = reference
                 catalog = cls.catalog("global", overrides={})
                 global_images = cls.environment("global", overrides={})
@@ -195,22 +202,24 @@ class E2EImagesDefinitions:
                         ),
                     )
                     reference = resolved
-            actual = process.command(
-                engine
-                + [
-                    "image",
-                    "inspect",
-                    "--format",
-                    "{{.Os}}/{{.Architecture}}",
-                    "--platform",
-                    expected,
-                    reference,
-                ]
-            ).strip()
-            if actual != expected:
-                raise RuntimeError(
-                    f"image {reference} is {actual}; expected {expected}"
-                )
+            cls.verify_local(process, engine, reference, expected)
+
+    @staticmethod
+    def verify_local(process, engine, reference, expected):
+        actual = process.command(
+            engine
+            + [
+                "image",
+                "inspect",
+                "--format",
+                "{{.Os}}/{{.Architecture}}",
+                "--platform",
+                expected,
+                reference,
+            ]
+        ).strip()
+        if actual != expected:
+            raise RuntimeError(f"image {reference} is {actual}; expected {expected}")
 
     class Catalog:
         mirror_registry = "registry.cn-shenzhen.aliyuncs.com/wl4g"
@@ -277,10 +286,10 @@ class E2EImagesDefinitions:
                 "jaegertracing_all-in-one:1.64.0",
             ),
             "KAFKA_IMAGE": ("docker.io/apache/kafka:4.1.1", "apache_kafka:4.1.1"),
-            "AUTHGUARD_IMAGE": ("ghcr.io/wl4g/authguard:1.0.2", "authguard:1.0.2"),
+            "AUTHGUARD_IMAGE": ("ghcr.io/wl4g/authguard:2.3.2", "authguard:2.3.2"),
             "AUTHGUARD_WEB_IMAGE": (
-                "ghcr.io/wl4g/authguard-web:1.0.2",
-                "authguard-web:1.0.2",
+                "ghcr.io/wl4g/authguard-web:2.3.2",
+                "authguard-web:2.3.2",
             ),
             "ENVOY_GATEWAY_IMAGE": (
                 "docker.io/envoyproxy/gateway:v1.9.0",
@@ -297,10 +306,6 @@ class E2EImagesDefinitions:
             "AUTHGUARD_REDIS_IMAGE": (
                 "docker.io/bitnami/redis-cluster:7.0.14",
                 "bitnami_redis-cluster:7.0.14",
-            ),
-            "AUTHGUARD_POSTGRES_IMAGE": (
-                "docker.io/bitnami/postgresql:18.3",
-                "bitnami_postgresql:18.3",
             ),
         }
 
@@ -332,7 +337,7 @@ class E2EImagesDefinitions:
                 SIGBOT_WEB_IMAGE=f"{registry}/sigbot-web:{self.version}",
                 MARKETPULSE_CARRIER_REPOSITORY=f"{registry}/sigbot-marketpulse-carrier",
             )
-            for service in ("TWITTER", "TRUTHSOCIAL", "OPENAI"):
+            for service in ("TWITTER", "TRUTHSOCIAL", "OPENAI", "MARKET"):
                 images[f"MARKETPULSE_{service}_IMAGE"] = (
                     f"{registry}/sigbot-mock-{service.lower()}:{self.version}"
                 )
@@ -434,7 +439,7 @@ class E2EImagesDefinitions:
                             }
                         },
                         "redis_cluster": {"image": image("AUTHGUARD_REDIS_IMAGE")},
-                        "postgresql": {"image": image("AUTHGUARD_POSTGRES_IMAGE")},
+                        "postgresql": {"image": image("POSTGRES_IMAGE")},
                     },
                 },
             }

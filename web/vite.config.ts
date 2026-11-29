@@ -1,7 +1,28 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { federation } from "@module-federation/vite";
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    federation({
+      name: "sigbot_host",
+      shareStrategy: "loaded-first",
+      remotes: {
+        authguard: {
+          type: "module",
+          name: "authguard",
+          entry: "/auth/assets/authguard-remoteEntry.js",
+        },
+      },
+      shared: {
+        react: { singleton: true, requiredVersion: "19.3.0" },
+        "react-dom": { singleton: true, requiredVersion: "19.3.0" },
+        "react/jsx-runtime": { singleton: true, requiredVersion: "19.3.0" },
+      },
+      dts: false,
+    }),
+  ],
+  build: { target: "esnext" },
   server: {
     proxy: {
       "/api": {

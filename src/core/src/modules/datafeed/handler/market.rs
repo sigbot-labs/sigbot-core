@@ -11,6 +11,13 @@ use serde_json::Value;
 pub struct MarketHandler;
 
 impl MarketHandler {
+    pub fn supports_category(category: &str) -> bool {
+        matches!(
+            category,
+            "all" | "news" | "market" | "liquidation" | "funding" | "positioning" | "trade" | "quote"
+        )
+    }
+
     pub async fn recent(
         state: &SigbotState,
         identity: &RequestIdentity,
@@ -19,13 +26,7 @@ impl MarketHandler {
         category: &str,
     ) -> Result<Vec<Value>> {
         let tenant_id = scope.authorize(identity, "market")?;
-        ensure!(
-            matches!(
-                category,
-                "all" | "news" | "liquidation" | "funding" | "positioning" | "trade" | "quote"
-            ),
-            "unsupported market category"
-        );
+        ensure!(Self::supports_category(category), "unsupported market category");
         match state.config.storage.provider {
             StorageProvider::Postgres => {
                 MarketPostgresRepository::new(state.postgres_pool().await?)

@@ -24,6 +24,18 @@ impl Sources {
 
 #[tokio::test]
 async fn configuration_rejects_ambiguous_sources_and_unconfigured_symbols_before_network() -> anyhow::Result<()> {
+    for endpoint in [
+        "file:///tmp/feed",
+        "https://user:secret@venue.test",
+        "https://venue.test/?key=secret",
+    ] {
+        let mut source = Sources::binance();
+        source.endpoint = Some(endpoint.to_owned());
+        assert!(
+            source.validate().is_err(),
+            "invalid endpoint must fail before SDK construction"
+        );
+    }
     assert!(serde_json::from_value::<PublicMarketSourceConfig>(json!({
         "source":"binance","provider":"binance_spot","symbols":{"HYPEUSDC":"HYPEUSDC"},
         "api_key":"must-not-be-accepted"

@@ -70,7 +70,7 @@ impl RedisRecovery {
                 redis: Some(MiddlewareDeployment {
                     image: std::env::var("MARKETPULSE_REDIS_IMAGE")?,
                     resources: MiddlewareResources {
-                        cpu_millis: 200,
+                        cpu_millis: 100,
                         memory_mb: 64,
                         storage_gb: 1,
                     },
@@ -127,7 +127,18 @@ impl RedisRecovery {
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        anyhow::bail!("official Redis cluster failed to initialize/recover")
+        let states: Vec<_> = self
+            .pods()
+            .await?
+            .into_iter()
+            .map(|pod| {
+                json!({
+                    "name": pod.metadata.name,
+                    "status": pod.status,
+                })
+            })
+            .collect();
+        anyhow::bail!("official Redis cluster failed to initialize/recover; pod states: {states:?}")
     }
     async fn pods(&self) -> Result<Vec<Pod>> {
         let pods: Api<Pod> = Api::namespaced(self.client.clone(), &self.namespace);

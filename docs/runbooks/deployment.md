@@ -43,16 +43,12 @@ SIGBOT_VALUES_FILE=/path/to/actual-business-values.yaml
 python3 use-cases/marketpulse-autonomy-quantification/util/images.py --source "$IMAGE_SOURCE" --format helm > /tmp/sigbot-image-values.json
 make lint-helm
 deploy/helm/sigbot/bootstrap/setup-secret-k8s.sh \
-  --namespace sigbot-system --authguard-namespace sigbot-authguard-system \
+  --namespace sigbot-system \
   --secret-file "$SIGBOT_SECRET_FILE" \
   --authguard-secret-file /private/authguard-secrets.env
-helm upgrade --install sigbot-authguard deploy/helm/sigbot/charts/authguard-1.0.2.tgz \
-  --namespace sigbot-authguard-system --wait --timeout 10m \
-  -f /path/to/actual-authguard-values.yaml
 helm upgrade --install sigbot deploy/helm/sigbot \
   --namespace sigbot-system --timeout 10m \
-  -f /tmp/sigbot-image-values.json -f "$SIGBOT_VALUES_FILE" \
-  --set authguard.enabled=false
+  -f /tmp/sigbot-image-values.json -f "$SIGBOT_VALUES_FILE"
 kubectl -n sigbot-system rollout status deployment/sigbot-server --timeout=10m
 kubectl -n sigbot-system rollout status deployment/sigbot-controller --timeout=10m
 ```
@@ -63,7 +59,6 @@ AWS/GCP/Vault use `bootstrap/setup-secret-{aws,gcp,vault}.sh` with the same cano
 
 Tenant namespaces combine `sigbot.controller.workerNamespacePrefix` (default `sigbot-t`) with the complete tenant UUID. List identities in `sigbot.controller.tenantIds` and provision their namespaces and token-free `sigbot-worker` ServiceAccounts before Helm installation; the chart grants scoped Roles/RoleBindings only in those namespaces. Provision each tenant's runtime Secret/ConfigMap and log PVC separately; platform/other-tenant credentials are not copied. Worker registration must use that exact namespace. Cross-namespace API calls use FQDNs and explicit namespace selectors. Use `helm template` to render either chart for review. Full deployment verification is owned by the use-case runner.
 
-
 The formal chart enables `middleware.{postgres,redis,emqx,minio,jaeger,prometheus}.enabled` plus `timescaledb.enabled`, `pgvector.enabled` and `grafana.enabled` by default. Set a middleware flag to `false` to retain an existing deployment and configure its `external` connection values. PostgreSQL and Redis also accept independently provisioned credential Secret references. Case deployment code only supplies overrides; it does not own a second middleware chart.
 
 Business storage uses the stock Bitnami PostgreSQL chart image. TimescaleDB uses its upstream chart and official image. An independent PostgreSQL chart instance runs the [official pgvector image](https://github.com/pgvector/pgvector#docker) under the `pgvector` alias. It reuses standard chart templates while keeping credentials, volumes and extension initialization separate from business PostgreSQL.
@@ -72,7 +67,20 @@ Business storage uses the stock Bitnami PostgreSQL chart image. TimescaleDB uses
 
 ## Deployment settings
 
-Application configuration uses `global`, `sigbot`, `middleware`, `secrets`; each upstream dependency has its own standard values section. The application release deploys the platform to `global.systemNamespace` (default `sigbot-system`) and the separate IAM release deploys in `global.authguardNamespace` (default `sigbot-authguard-system`). Skip the IAM Helm command when using an existing compatible IAM deployment. Keep application-release `authguard.enabled=false` to avoid putting IAM in the platform namespace. Set `sigbot.api.gateway.hostnames`, Authguard Application hosts/HTTPS return URIs and AuthN/Web routes to the same actual origin; configure `allowedRoutes` and reference grants for cross-namespace Gateways. Secret rotation increments `secrets.revision`.
+Authguard is an independent middleware dependency enabled by default. `authguard.enabled=true` installs real AuthN, AuthZ, Web, Envoy Gateway and dedicated PostgreSQL/Redis services with the platform release, in its release namespace (`sigbot-system` by default). Its credentials have a separate `--authguard-secret-file` bootstrap; API adapters reference the AuthZ signing Secret. Only an explicitly external Authguard uses `authguard.enabled=false` and Bootstrap `--external-authguard`, with operator-supplied Gateway, verifier and Secret configuration.
+
+Configure `sigbot.api.gateway.hostnames`, `authguard.authguard.authn.applications` and AuthN/Web routes for one origin. Gateway routes `/auth/login`, `/auth/account/security` and theme assets to Authguard Web, authentication protocols to AuthN, and the account menu's `Access Management` link (`/principals`) to the real IAM Principal/Policy pages. IAM APIs retain their own management credential requirement; a login cookie alone grants no administrative access.
+
+For a platform-owned TLS Gateway, enable `sigbot.api.gateway.{enabled,create}`, configure `tlsSecretName`, `className` and `name`, disable `authguard.envoy_gateway.ext_authz.gateway.create`, and use the same Gateway name for Authguard routes. Keep `create=false` when attaching to an existing Gateway. Customize Hosted Login through chart-local `authguard.theme.files` and `global.authguard.{themeConfigMap,themeRevision}`; the default `files/authguard-theme/sigbot.css` is scoped to the `sigbot` Application. Increment `themeRevision` when changing these immutable theme assets. Authguard 2.3.2 Web publishes /auth/assets/authguard-remoteEntry.js with revalidation; the same entry supplies independent profile items. Host callbacks own settings/navigation/logout, and menu-only Shadow styles preserve the compact ZH/EN and icon presentation;
+the Sigbot Vite host loads its ESM modules lazily using singleton React 19.3.0.
+Access Management replaces the workspace body with the remote management sidebar/pages while
+the business header stays mounted. Remote CSS is scoped in Shadow DOM. The /auth/management/api/*
+route rewrites to the independent AuthZ API; /api/* stays with Sigbot.
+Language/theme are controlled props; management credentials remain in host memory.
+Theme packs use .authguard-root[data-application-theme='sigbot'] and --authguard-* variables.
+Increment `secrets.revision` when rotating business credentials.
+
+E2E generates its own mock domain (`sigbot.e2e.test`), certificates and users, with browser-local DNS mapping. It needs no production domain, hosts-file change or pre-existing browser session.
 
 Configure scraping through the upstream `prometheus.serverFiles.prometheus.yml.scrape_configs` values; `grafana.enabled` exposes Controller plus nine component dashboards. Management listeners stay private. [Storage/bootstrap boundaries](../architecture/overview.md#deployment-contracts) remain distinct from tenant middleware.
 

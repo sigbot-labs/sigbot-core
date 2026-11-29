@@ -1,0 +1,40 @@
+.authguard-root[data-application-theme='sigbot'] {
+  --authguard-accent: #2563eb;
+  --authguard-accent-2: #0f9da6;
+  --authguard-bg: #eef3fa;
+  --authguard-panel: #ffffff;
+}
+
+.authguard-root[data-application-theme='sigbot'][data-authguard-theme='dark'] {
+  --authguard-accent: #50cde7;
+  --authguard-accent-2: #8b9cfa;
+  --authguard-bg: #080f1e;
+  --authguard-panel: #101c31;
+}
+
+.authguard-root[data-application-theme='sigbot'] .authguard-login-visual {
+  background: radial-gradient(circle at 55% 42%, #163753, #0c172c 42%, #080f1e 80%);
+}
+.authguard-root[data-application-theme='sigbot'] .authguard-visual-glow {
+  background: #50cde7;
+}
+.authguard-root[data-application-theme='sigbot'] .authguard-trust-orbit,
+.authguard-root[data-application-theme='sigbot'] .authguard-trust-orbit::before,
+.authguard-root[data-application-theme='sigbot'] .authguard-trust-orbit::after {
+  border-color: #50cde744;
+}
+.authguard-root[data-application-theme='sigbot'] .authguard-trust-orbit > svg {
+  color: #8eddec;
+}
+.authguard-root[data-application-theme='sigbot'] .authguard-login-card .authguard-primary {
+  color: #fff;
+}
+.authguard-root[data-application-theme='sigbot'][data-authguard-theme='dark'] .authguard-login-card .authguard-primary {
+  color: #0c172c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .authguard-root[data-application-theme='sigbot'] * {
+    scroll-behavior: auto;
+  }
+}

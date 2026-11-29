@@ -56,6 +56,8 @@ pub struct PublicMarketSourceConfig {
     pub provider: PublicMarketProvider,
     /// Explicit query symbol -> venue symbol. No inferred asset or quote conversion.
     pub symbols: BTreeMap<String, String>,
+    #[serde(default)]
+    pub endpoint: Option<String>,
     #[serde(default = "PublicMarketSourceConfig::default_timeout")]
     pub timeout_ms: u64,
     #[serde(default = "PublicMarketSourceConfig::default_interval")]
@@ -71,6 +73,18 @@ impl PublicMarketSourceConfig {
     }
 
     pub fn validate(&self) -> Result<()> {
+        if let Some(endpoint) = &self.endpoint {
+            let url = reqwest::Url::parse(endpoint)?;
+            ensure!(
+                matches!(url.scheme(), "http" | "https")
+                    && url.host_str().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none(),
+                "public market endpoint must be HTTP(S) without credentials, query or fragment"
+            );
+        }
         ensure!(
             !self.source.is_empty()
                 && self.source.len() <= 64
@@ -150,7 +164,7 @@ impl MarketExchanges {
             let adapter: Arc<dyn IPublicMarketAdapter> = match config.provider {
                 PublicMarketProvider::BinanceSpot => {
                     let settings = ConfigurationRestApi::builder()
-                        .base_path("https://data-api.binance.vision")
+                        .base_path(config.endpoint.as_deref().unwrap_or("https://data-api.binance.vision"))
                         .timeout(config.timeout_ms)
                         .retries(0)
                         .build()?;
@@ -161,11 +175,11 @@ impl MarketExchanges {
                     })
                 }
                 PublicMarketProvider::HyperliquidSpot | PublicMarketProvider::HyperliquidPerpetual => {
-                    Arc::new(HyperliquidPublicMarket {
-                        client: InfoClient::new(None, Some(BaseUrl::Mainnet)).await?,
-                        config,
-                        rate,
-                    })
+                    let mut client = InfoClient::new(None, Some(BaseUrl::Mainnet)).await?;
+                    if let Some(endpoint) = &config.endpoint {
+                        client.http_client.base_url = endpoint.trim_end_matches('/').to_owned();
+                    }
+                    Arc::new(HyperliquidPublicMarket { client, config, rate })
                 }
             };
             adapters.insert(source, adapter);

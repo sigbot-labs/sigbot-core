@@ -37,6 +37,55 @@ pub struct WorkflowSQLiteRepository {
 }
 
 impl WorkflowSQLiteRepository {
+    pub async fn overview(
+        pool: &sqlx::SqlitePool,
+        tenant: Uuid,
+        env: &str,
+        mode: Option<sigbot_types::exchange::mode::ExecutionMode>,
+    ) -> Result<serde_json::Value, Error> {
+        let tenant = tenant.to_string();
+        let mode = mode.map(|value| value.as_str());
+        let predicate="tenant_id=?1 AND env=?2 AND del_flag=0 AND (?3 IS NULL OR COALESCE(json_extract(properties,'$.mode'),'paper')=?3 OR (?3='paper' AND json_extract(properties,'$.mode')='backtest'))";
+        let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM workflow_info WHERE {predicate}"))
+            .bind(&tenant)
+            .bind(env)
+            .bind(mode)
+            .fetch_one(pool)
+            .await?;
+        let active: i64 = sqlx::query_scalar(&format!(
+            "SELECT count(*) FROM workflow_info WHERE {predicate} AND status='RUNNING'"
+        ))
+        .bind(&tenant)
+        .bind(env)
+        .bind(mode)
+        .fetch_one(pool)
+        .await?;
+        let executions:i64=sqlx::query_scalar("SELECT count(*) FROM ord_execution e JOIN ledger_info w ON w.id=e.wallet_id WHERE w.tenant_id=?1 AND w.env=?2 AND (?3 IS NULL OR w.mode=?3 OR (?3='paper' AND w.mode='backtest'))")
+            .bind(&tenant).bind(env).bind(mode).fetch_one(pool).await?;
+        let rows:Vec<String>=sqlx::query_scalar("SELECT json_object('run_id',r.run_id,'workflow_id',r.workflow_id,'workflow_name',w.name,'status',r.state,'event_time',r.started_at,'attempt_no',r.attempt_no) FROM wf_run r JOIN workflow_info w ON w.id=r.workflow_id WHERE r.tenant_id=?1 AND r.env=?2 AND w.tenant_id=?1 AND w.env=?2 AND (?3 IS NULL OR COALESCE(json_extract(r.params,'$.execution_mode'),'paper')=?3 OR (?3='paper' AND json_extract(r.params,'$.execution_mode')='backtest')) ORDER BY r.started_at DESC LIMIT 20")
+            .bind(&tenant).bind(env).bind(mode).fetch_all(pool).await?;
+        let runs = rows
+            .into_iter()
+            .map(|row| serde_json::from_str::<serde_json::Value>(&row))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(
+            serde_json::json!({"workflows_total":total,"active_workflows":active,"executions_count":executions,"equity":null,"realized_pnl":null,"equity_series":[],"recent_runs":runs,"updated_at":chrono::Utc::now()}),
+        )
+    }
+
+    pub async fn events(
+        pool: &sqlx::SqlitePool,
+        tenant: Uuid,
+        env: &str,
+        workflow_id: Uuid,
+    ) -> Result<Vec<serde_json::Value>, Error> {
+        let rows: Vec<String> = sqlx::query_scalar("SELECT json_object('run_id',run_id,'workflow_id',?3,'status',state,'event_time',received_at,'seq',seq,'attempt_no',attempt_no,'node_id',node_id,'trace_id',NULLIF(substr(json_extract(payload,'$.traceparent'),4,32),''),'span_id',NULLIF(substr(json_extract(payload,'$.traceparent'),37,16),''),'parent_span_id',json_extract(payload,'$.payload.parent_span_id'),'message',topic) FROM msg_inbox WHERE tenant_id=?1 AND env=?2 AND json_extract(payload,'$.workflow_id')=?3 ORDER BY received_at DESC,node_id,seq DESC LIMIT 200")
+            .bind(tenant.to_string()).bind(env).bind(workflow_id.to_string()).fetch_all(pool).await?;
+        rows.into_iter()
+            .map(|row| serde_json::from_str(&row).map_err(Into::into))
+            .collect()
+    }
+
     pub async fn new(config: &SqliteStorageProperties) -> Result<Self, Error> {
         Ok(WorkflowSQLiteRepository {
             inner: SQLiteRepository::get_or_init(config).await?,

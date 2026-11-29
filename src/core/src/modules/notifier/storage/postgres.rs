@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+pub(crate) mod inbox;
+
 use crate::modules::messager::storage::postgres::MessagerPostgresRepository;
 use anyhow::{ensure, Context, Result};
 use chrono::Utc;

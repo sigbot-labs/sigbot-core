@@ -28,6 +28,11 @@ class E2ES00InfrastructureVerifier(BaseVerifier):
         )
 
         if not context.config.get("render_only"):
+            from verifier.infra.authguard import AuthguardDeployment
+
+            results["authguard"] = context.check(
+                "authguard", AuthguardDeployment.verify
+            )
             results["infra"] = context.check(
                 "infra", E2ES00InfrastructureVerifier._verify_infra
             )

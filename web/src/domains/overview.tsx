@@ -1,4 +1,6 @@
+import { t } from "../lib/i18n";
 import { useScope } from "../lib/workspace";
+import { QuantPipeline } from "../components/quant-pipeline";
 import {
   Activity,
   ArrowUpRight,
@@ -23,27 +25,31 @@ export function Overview() {
   const remote = useRemote<OverviewData>(`/api/v1/overview?${scope.query}`, {});
   const metrics = [
     {
-      label: "组合净值",
+      label: t("组合净值"),
+      id: "equity",
       value: remote.data.equity,
       unit: "USDT",
       icon: Wallet,
     },
     {
-      label: "已实现收益",
+      label: t("已实现收益"),
+      id: "pnl",
       value: remote.data.realized_pnl,
       unit: "USDT",
       icon: ArrowUpRight,
     },
     {
-      label: "运行中的 Workflow",
+      label: t("运行中的 Workflow"),
+      id: "workflows",
       value: remote.data.active_workflows,
       unit: "/ " + (remote.data.workflows_total ?? "—"),
       icon: GitBranch,
     },
     {
-      label: "真实执行笔数",
+      label: t("真实执行笔数"),
+      id: "executions",
       value: remote.data.executions_count,
-      unit: "笔",
+      unit: t("笔"),
       icon: Activity,
     },
   ];
@@ -60,20 +66,21 @@ export function Overview() {
   return (
     <>
       <PageHeader
-        eyebrow="YOUR QUANT WORKSPACE"
+        eyebrow="QUANT INTELLIGENCE / OPERATIONS"
         title="Overview"
-        description="从市场洞察到交易执行，让每一次决策有迹可循。"
+        description={t("从市场洞察到交易执行，让每一次决策有迹可循。")}
         action={
           <a className="primary-button" href="#workflows">
             <GitBranch size={16} />
-            管理 Workflow
+            {t("管理 Workflow")}
           </a>
         }
       />
       <ConnectionState {...remote} />
+      <QuantPipeline />
       <div className="metrics">
-        {metrics.map(({ label, value, unit, icon: Icon }) => (
-          <article className="metric" key={label}>
+        {metrics.map(({ id, label, value, unit, icon: Icon }) => (
+          <article className="metric" key={id} data-testid={"overview-" + id}>
             <div>
               <span>{label}</span>
               <Icon size={18} />
@@ -82,23 +89,27 @@ export function Overview() {
               {value ?? "—"}
               <small>{unit}</small>
             </strong>
-            <p>{value == null ? "等待组合与运行数据" : "来自账本与执行记录"}</p>
+            <p>
+              {value == null
+                ? t("等待组合与运行数据")
+                : t("来自账本与执行记录")}
+            </p>
           </article>
         ))}
       </div>
       <div className="overview-grid">
         <section className="panel">
           <SectionHeading
-            title="组合净值"
-            subtitle="按组合版本记录 · 已实现与未实现收益"
-            action={<span className="pill">近期表现</span>}
+            title={t("组合净值")}
+            subtitle={t("按组合版本记录 · 已实现与未实现收益")}
+            action={<span className="pill">{t("近期表现")}</span>}
           />
           {series.length > 1 ? (
             <svg
               className="equity-chart"
               viewBox="0 0 800 230"
               role="img"
-              aria-label="组合净值趋势"
+              aria-label={t("组合净值趋势")}
             >
               <path
                 d="M30 40H770M30 90H770M30 140H770M30 190H770"
@@ -114,12 +125,12 @@ export function Overview() {
             </svg>
           ) : (
             <Empty
-              title="你的第一条净值曲线，从一次真实执行开始"
-              detail="连接交易账户并运行 Workflow，组合快照会在此持续更新。"
+              title={t("尚未提供组合估值快照")}
+              detail={t("此视图仅呈现服务端提供的实际组合估值数据。")}
             />
           )}
           <div className="panel-foot">
-            <span>最近更新</span>
+            <span>{t("最近更新")}</span>
             <DateText value={remote.data.updated_at} />
           </div>
         </section>
@@ -127,30 +138,30 @@ export function Overview() {
           <div className="eyebrow">BUILD WITH CONFIDENCE</div>
           <Layers3 size={34} />
           <h2>
-            把想法变成
+            {t("把想法变成")}
             <br />
-            可追踪的策略
+            {t("可追踪的策略")}
           </h2>
-          <p>连接市场数据，评估态势，以明确的风控边界执行你的策略。</p>
+          <p>{t("连接市场数据，评估态势，以明确的风控边界执行你的策略。")}</p>
           <a href="#sources">
-            01 <span>连接一个数据源</span>
+            01 <span>{t("连接一个数据源")}</span>
             <ArrowUpRight size={16} />
           </a>
           <a href="#workflows">
-            02 <span>编排你的 Workflow</span>
+            02 <span>{t("编排你的 Workflow")}</span>
             <ArrowUpRight size={16} />
           </a>
           <a href="#exchanges">
-            03 <span>选择交易环境</span>
+            03 <span>{t("选择交易环境")}</span>
             <ArrowUpRight size={16} />
           </a>
         </section>
       </div>
       <section className="panel">
         <SectionHeading
-          title="近期 Workflow 运行"
-          subtitle="从一次运行，追溯完整决策链路"
-          action={<LinkButton to="#workflows">查看全部</LinkButton>}
+          title={t("近期 Workflow 运行")}
+          subtitle={t("从一次运行，追溯完整决策链路")}
+          action={<LinkButton to="#workflows">{t("查看全部")}</LinkButton>}
         />
         {(remote.data.recent_runs ?? []).length ? (
           <div className="table-wrap">
@@ -158,9 +169,9 @@ export function Overview() {
               <thead>
                 <tr>
                   <th>Workflow / Run</th>
-                  <th>状态</th>
-                  <th>执行时间</th>
-                  <th>重试</th>
+                  <th>{t("状态")}</th>
+                  <th>{t("执行时间")}</th>
+                  <th>{t("重试")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -188,8 +199,8 @@ export function Overview() {
           </div>
         ) : (
           <Empty
-            title="还没有运行记录"
-            detail="已完成、进行中和需要关注的运行，会统一显示在这里。"
+            title={t("还没有运行记录")}
+            detail={t("已完成、进行中和需要关注的运行，会统一显示在这里。")}
           />
         )}
       </section>

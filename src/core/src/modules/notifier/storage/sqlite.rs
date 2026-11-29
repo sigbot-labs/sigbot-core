@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+pub(crate) mod inbox;
+
 use sqlx::SqlitePool;
 
 pub struct NotifierSQLiteRepository {

@@ -182,10 +182,7 @@ class E2EKubernetesDeployer(E2EProcessHelper):
 
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]", namespace):
             raise ValueError("invalid tenant namespace")
-        if namespace in {
-            self.namespace,
-            self.context.config["deployment"]["authguard_namespace"],
-        }:
+        if namespace == self.namespace:
             raise ValueError("tenant and platform/IAM namespaces must be distinct")
         return namespace
 
@@ -219,7 +216,12 @@ class E2EKubernetesDeployer(E2EProcessHelper):
 
     @property
     def components(self):
-        return self.context.config["deployment"]["components"]
+        return [
+            component
+            for component in self.context.config["deployment"]["components"]
+            if self.context.deployer
+            in component.get("backends", ("docker", "kubernetes"))
+        ]
 
     def resource(self, kind, name=None, namespace=None):
         return json.loads(
@@ -350,6 +352,7 @@ class E2EKubernetesDeployer(E2EProcessHelper):
                 forward["remote"],
                 self.context.root / ".runtime/kube-forwards.json",
                 restart=True,
+                selector=forward.get("selector"),
             )
 
     def migrate(self, script):
@@ -485,9 +488,6 @@ class E2EKubernetesDeployer(E2EProcessHelper):
 
         self.prepare_images()
         self.ensure_namespace(self.namespace, self.owner)
-        self.ensure_namespace(
-            self.context.config["deployment"]["authguard_namespace"], self.owner
-        )
         secret = self.context.config["deployment"]["secret"]
         self.apply(
             {
@@ -572,7 +572,13 @@ class E2EKubernetesDeployer(E2EProcessHelper):
                 path.unlink(missing_ok=True)
         forwards = self.context.root / ".runtime/kube-forwards.json"
         for item in self.context.config["deployment"]["kubernetes"]["port_forwards"]:
-            self.port_forward(item["service"], item["port"], item["remote"], forwards)
+            self.port_forward(
+                item["service"],
+                item["port"],
+                item["remote"],
+                forwards,
+                selector=item.get("selector"),
+            )
 
     def wait_release(self, release):
         """Wait after upstream post-install hooks have initialized dependencies."""
@@ -609,7 +615,41 @@ class E2EKubernetesDeployer(E2EProcessHelper):
                 ]
             )
 
-    def port_forward(self, service, local, remote, records_path, *, restart=False):
+    def port_forward(
+        self, service, local, remote, records_path, *, restart=False, selector=None
+    ):
+        if selector:
+            deadline = time.monotonic() + self.context.timeout_seconds
+            while True:
+                resources = json.loads(
+                    self.command(
+                        self.kubectl()
+                        + [
+                            "-n",
+                            self.namespace,
+                            "get",
+                            "services",
+                            "-l",
+                            ",".join(
+                                f"{key}={value}" for key, value in selector.items()
+                            ),
+                            "-o",
+                            "json",
+                        ]
+                    )
+                )["items"]
+                if len(resources) > 1:
+                    raise RuntimeError(
+                        "port-forward selector matched multiple Services"
+                    )
+                if resources:
+                    service = resources[0]["metadata"]["name"]
+                    break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        "port-forward Service selector did not become ready"
+                    )
+                time.sleep(0.5)
         records = json.loads(records_path.read_text()) if records_path.exists() else []
         for record in records:
             if record["local"] == local and E2EProcessHelper.identity(
@@ -669,7 +709,6 @@ class E2EKubernetesCleaner(E2EKubernetesDeployer):
         namespaces = {
             self.namespace,
             self.tenant_namespace,
-            self.context.config["deployment"]["authguard_namespace"],
         }
         for namespace in sorted(namespaces):
             data = self.command(
@@ -689,6 +728,23 @@ class E2EKubernetesCleaner(E2EKubernetesDeployer):
             if E2EProcessHelper.identity(record["pid"]) == tuple(record["identity"]):
                 E2EProcessHelper.terminate(record["pid"], force=True)
         path.unlink(missing_ok=True)
+        if self.namespace in owned:
+            helm = shlex.split(os.environ.get("MARKETPULSE_HELM_COMMAND", "helm"))
+            for component in reversed(self.components):
+                operation = helm + [
+                    "uninstall",
+                    component["release"],
+                    "--namespace",
+                    self.namespace,
+                    "--ignore-not-found",
+                    "--wait",
+                    f"--timeout={int(self.context.timeout_seconds)}s",
+                ]
+                try:
+                    self.command(operation)
+                except RuntimeError:
+                    time.sleep(0.5)
+                    self.command(operation)
         for namespace in owned:
             self.command(
                 self.kubectl()

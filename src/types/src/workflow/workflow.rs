@@ -438,9 +438,17 @@ impl<'r> FromRow<'r, SqliteRow> for WorkflowInfo {
 
         Ok(WorkflowInfo {
             env: row.try_get("env")?,
-            tenant_id: row.try_get("tenant_id")?,
+            tenant_id: row
+                .try_get::<Option<String>, _>("tenant_id")?
+                .map(|value| Uuid::parse_str(&value))
+                .transpose()
+                .map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
             base: EntityBase {
-                id: row.try_get("id")?,
+                id: row
+                    .try_get::<Option<String>, _>("id")?
+                    .map(|value| Uuid::parse_str(&value))
+                    .transpose()
+                    .map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
                 status: None,
                 created_by: row.try_get("created_by")?,
                 created_at: row.try_get("created_at")?,

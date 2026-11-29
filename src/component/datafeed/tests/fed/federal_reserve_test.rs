@@ -14,13 +14,25 @@ impl PolicyFixture {
         )
     }
     async fn official(provider: DatafeedProvider) -> anyhow::Result<()> {
-        let endpoint = PolicyNewsSource::default_endpoint(&provider)?;
-        let source = PolicyNewsSource::new(
+        let endpoint = std::env::var("MARKETPULSE_POLICY_URL")
+            .ok()
+            .map(|base| format!("{base}/policy/{}", provider.as_str().to_ascii_lowercase()));
+        let mut source = PolicyNewsSource::new(
             &provider,
-            None,
+            endpoint.clone(),
             std::time::Duration::from_secs(300),
             "00-11111111111111111111111111111111-2222222222222222-01".to_owned(),
         )?;
+        if let Ok(path) = std::env::var("MARKETPULSE_POLICY_CA_FILE") {
+            let certificate = reqwest::Certificate::from_pem(&std::fs::read(path)?)?;
+            source = source.with_http_client(
+                reqwest::Client::builder()
+                    .add_root_certificate(certificate)
+                    .timeout(std::time::Duration::from_secs(20))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()?,
+            );
+        }
         let events = source.fetch().await?;
         assert!(!events.is_empty(), "official feed has no actual dated entries");
         assert!(events
@@ -28,7 +40,10 @@ impl PolicyFixture {
             .all(|event| event.source == provider.as_str().to_ascii_lowercase()
                 && event.event_time <= event.available_time
                 && event.revision == 0));
-        assert!(endpoint.starts_with("https://"));
+        assert!(endpoint
+            .as_deref()
+            .unwrap_or(PolicyNewsSource::default_endpoint(&provider)?)
+            .starts_with("https://"));
         Ok(())
     }
 }

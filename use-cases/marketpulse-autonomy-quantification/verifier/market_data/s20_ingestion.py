@@ -48,6 +48,7 @@ class E2ES20IngestionVerifier(BaseVerifier):
                 "MARKETPULSE_TWITTER_URL": context.endpoint("twitter"),
                 "MARKETPULSE_TRUTHSOCIAL_URL": context.endpoint("truthsocial"),
                 "MARKETPULSE_DATABASE_URL": context.secret("database_url_env"),
+                "MARKETPULSE_MARKET_URL": context.endpoint("market"),
             },
         )
 
@@ -61,5 +62,10 @@ class E2ES20IngestionVerifier(BaseVerifier):
                 "official_federal_reserve_feed_is_read_only_and_dated",
                 "official_treasury_feed_is_read_only_and_dated",
             ],
-            {},
+            {
+                "MARKETPULSE_POLICY_URL": context.endpoint("policy"),
+                "MARKETPULSE_POLICY_CA_FILE": str(
+                    context.root / ".runtime/market-tls/ca.crt"
+                ),
+            },
         )

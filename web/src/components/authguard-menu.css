@@ -1,0 +1,84 @@
+:host(.authguard-menu-host) .authguard-root {
+  font-family: inherit;
+  --authguard-panel: var(--surface);
+  --authguard-panel-2: var(--surface-raised);
+  --authguard-text: var(--ink);
+  --authguard-muted: var(--muted);
+  --authguard-line: var(--border);
+  --authguard-accent: var(--quant-accent);
+}
+:host(.authguard-menu-host) .authguard-root .authguard-preference-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+:host(.authguard-menu-host) .authguard-root .authguard-preference-row > span {
+  font-size: 11px;
+}
+:host(.authguard-menu-host) .authguard-root .authguard-segmented {
+  display: flex;
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 0;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+:host(.authguard-menu-host) .authguard-root .authguard-segmented button {
+  min-width: 36px;
+  min-height: 26px;
+  padding: 4px 6px;
+}
+:host(.authguard-menu-host)
+  .authguard-root
+  .authguard-language-switch
+  [data-testid="locale-zh_CN"] {
+  order: -1;
+  font-size: 0;
+}
+:host(.authguard-menu-host)
+  .authguard-root
+  .authguard-language-switch
+  [data-testid="locale-zh_CN"]::after {
+  content: "中文";
+  font-size: 11px;
+}
+:host(.authguard-menu-host)
+  .authguard-root
+  .authguard-language-switch
+  [data-testid="locale-en_US"]::before {
+  content: "|";
+  color: var(--muted);
+}
+:host(.authguard-menu-host)
+  .authguard-root
+  .authguard-language-switch
+  button:not([data-testid="locale-zh_CN"]):not([data-testid="locale-en_US"]) {
+  display: none;
+}
+:host(.authguard-menu-host)
+  .authguard-root
+  [data-testid="theme-switch"]
+  button {
+  font-size: 0;
+  gap: 0;
+}
+:host(.authguard-menu-host) .authguard-root .authguard-menu-item {
+  width: 100%;
+  padding: 10px 15px;
+  font-size: 12px;
+  color: var(--muted);
+}
+:host(.authguard-menu-host) .authguard-root .authguard-api-settings {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+:host(.authguard-menu-host) .authguard-root .authguard-api-settings button {
+  padding: 8px 14px;
+}

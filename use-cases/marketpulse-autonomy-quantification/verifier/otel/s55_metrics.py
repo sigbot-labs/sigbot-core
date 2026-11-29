@@ -1,7 +1,7 @@
 from verifier.context import BaseVerifier, VerificationContext
 
 
-class E2ES80MetricsVerifier(BaseVerifier):
+class E2ES55MetricsVerifier(BaseVerifier):
     @staticmethod
     def deploy(context: VerificationContext):
         """The owning checks redeploy only their required scenario dependencies."""

@@ -1,5 +1,6 @@
 import { ArrowUpRight, Radio, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
+import { i18n, t } from "../lib/i18n";
 
 export function PageHeader({
   eyebrow,
@@ -16,16 +17,16 @@ export function PageHeader({
     <div className="page-heading">
       <div>
         <div className="eyebrow">{eyebrow}</div>
-        <h1>{title}</h1>
-        <p>{description}</p>
+        <h1>{t(title)}</h1>
+        <p>{t(description)}</p>
       </div>
       {action}
     </div>
   );
 }
 export function Empty({
-  title = "等待真实数据",
-  detail = "连接数据源后，这里的数据将自动更新。",
+  title = t("等待真实数据"),
+  detail = t("连接数据源后，这里的数据将自动更新。"),
 }: {
   title?: string;
   detail?: string;
@@ -35,8 +36,8 @@ export function Empty({
       <div className="empty-icon">
         <Radio size={22} />
       </div>
-      <strong>{title}</strong>
-      <p>{detail}</p>
+      <strong>{t(title)}</strong>
+      <p>{t(detail)}</p>
     </div>
   );
 }
@@ -52,10 +53,16 @@ export function ConnectionState({
   return (
     <div className={`connection-state ${error ? "warning" : ""}`} role="status">
       <span className={`status-dot ${error ? "offline" : ""}`} />
-      <span>{loading ? "正在同步…" : (error ?? "已连接 · 数据已同步")}</span>
-      <button className="text-button" onClick={refresh} aria-label="刷新数据">
+      <span>
+        {loading ? t("正在同步…") : (error ?? t("已连接 · 数据已同步"))}
+      </span>
+      <button
+        className="text-button"
+        onClick={refresh}
+        aria-label={t("刷新数据")}
+      >
         <RefreshCw size={14} />
-        刷新
+        {t("刷新")}
       </button>
     </div>
   );
@@ -65,14 +72,19 @@ export function Badge({ value }: { value: string }) {
     <span
       className={`badge ${/RUNNING|SUCCESS|connected|delivered/i.test(value) ? "green" : /FAILED|error/i.test(value) ? "red" : ""}`}
     >
-      {value}
+      {t(value)}
     </span>
   );
 }
 export function DateText({ value }: { value?: string }) {
   return (
     <>
-      {value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—"}
+      {value
+        ? new Date(value).toLocaleString(
+            i18n.language === "en" ? "en-US" : "zh-CN",
+            { hour12: false },
+          )
+        : "—"}
     </>
   );
 }
@@ -88,8 +100,8 @@ export function SectionHeading({
   return (
     <div className="section-heading">
       <div>
-        <h2>{title}</h2>
-        {subtitle && <p>{subtitle}</p>}
+        <h2>{t(title)}</h2>
+        {subtitle && <p>{t(subtitle)}</p>}
       </div>
       {action}
     </div>

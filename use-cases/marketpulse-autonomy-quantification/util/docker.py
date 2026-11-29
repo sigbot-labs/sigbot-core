@@ -120,10 +120,12 @@ class E2EDockerDeployer(E2EProcessHelper):
             if not service.get("profiles")
         )
 
-    def build_image(self, image, dockerfile, context, arguments):
+    def build_image(self, image, dockerfile, context, arguments, base_images=None):
         from util.images import E2EImagesDefinitions
 
-        E2EImagesDefinitions.ensure_local(self, list(arguments.values()))
+        E2EImagesDefinitions.ensure_local(
+            self, base_images if base_images is not None else list(arguments.values())
+        )
         command = self.engine.arguments(preserve_environment=True) + [
             "build",
             "--network=host",

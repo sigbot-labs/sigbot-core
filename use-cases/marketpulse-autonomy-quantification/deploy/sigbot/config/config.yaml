@@ -5,6 +5,12 @@ endpoints:
   api: http://127.0.0.1:19480
   web: http://127.0.0.1:15173
   kafka: 127.0.0.1:19092
+  authguard_authn: http://127.0.0.1:18484
+  authguard_api: http://127.0.0.1:18485
+  authguard_web: http://127.0.0.1:18486
+  authguard_grpc: 127.0.0.1:18489
+  market: http://127.0.0.1:18487
+  policy: https://127.0.0.1:18488
 scope:
   env: e2e
   tenant_id: 0192f7b2-5c00-7000-8000-000000000001
@@ -32,15 +38,32 @@ deployment:
   project: sigbot-marketpulse
   namespace: e2e-sigbot-system
   tenant_namespace_prefix: e2e-sigbot-t
-  authguard_namespace: e2e-sigbot-authguard-system
   owner: sigbot-marketpulse-e2e
+  authguard:
+    domain: sigbot.e2e.test
+    gateway_port: 18443
   compose:
   - sigbot
   - kafka
   - mock-twitter-api
   - mock-truthsocial-api
   - mock-openai-api
+  - mock-market-api
+  - authguard
   components:
+  - directory: authguard
+    release: authguard
+    backends: [docker]
+    images: {}
+  - directory: mock-market-api
+    release: mock-market-api
+    images:
+      image: MARKETPULSE_MARKET_IMAGE
+    build:
+      dockerfile: deploy/mock-market-api/Dockerfile
+      context: .
+      args:
+        PYTHON_IMAGE: PYTHON_IMAGE
   - directory: sigbot
     release: sigbot
     images:
@@ -52,9 +75,11 @@ deployment:
       jaeger.allInOne.image: JAEGER_IMAGE
       pgvector.image: PGVECTOR_IMAGE
       timescaledb.image: TIMESCALE_IMAGE
+      timescaledb.curlImage: GRAFANA_DOWNLOAD_IMAGE
     values_files:
     - deploy/sigbot/config/values-override.yaml
     - .runtime/sigbot-values.yaml
+    - .runtime/authguard-values.yaml
     catalog_values: true
     generated_values:
     - path:
@@ -123,6 +148,7 @@ deployment:
   - PGVECTOR_IMAGE
   - TIMESCALE_IMAGE
   - REDIS_IMAGE
+  - GRAFANA_DOWNLOAD_IMAGE
   secret:
     name: marketpulse-runtime
     keys:
@@ -159,9 +185,34 @@ deployment:
       truthsocial: http://mock-truthsocial-api:8080
       openai: http://mock-openai-api:8080
       kafka: kafka:9092
+      market: http://mock-market-api:8080
+      policy: https://mock-market-api:8444
   kubernetes:
     postgres_service: sigbot-postgres
     port_forwards:
+    - service: mock-market-api
+      port: 18487
+      remote: 8080
+    - service: mock-market-api
+      port: 18488
+      remote: 8444
+    - service: sigbot-gateway
+      selector:
+        gateway.envoyproxy.io/owning-gateway-name: sigbot-gateway
+      port: 18443
+      remote: 8443
+    - service: sigbot-authguard-authn
+      port: 18484
+      remote: 8082
+    - service: sigbot-authguard
+      port: 18485
+      remote: 9090
+    - service: sigbot-authguard
+      port: 18489
+      remote: 8080
+    - service: sigbot-authguard-web
+      port: 18486
+      remote: 8080
     - service: sigbot-postgres
       port: 15449
       remote: 5432
@@ -209,6 +260,8 @@ deployment:
       timescaledb: sigbot-timescaledb
       pgvector: sigbot-pgvector
     workloads:
+      web: sigbot-web
+      authguard_web: sigbot-authguard-web
       jaeger: sigbot-jaeger
   local_images:
   - SIGBOT_IMAGE

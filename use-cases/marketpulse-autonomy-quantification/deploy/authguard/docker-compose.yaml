@@ -1,0 +1,83 @@
+x-authguard: &authguard
+  image: ${AUTHGUARD_IMAGE:?select Authguard image}
+  env_file: ['${MARKETPULSE_AUTHGUARD_ENV:?prepare Authguard credentials}']
+  volumes: ['${MARKETPULSE_AUTHGUARD_DIRECTORY:?prepare Authguard runtime}/authguard.yaml:/etc/authguard/authguard.yaml:ro']
+  mem_limit: 256m
+  cpus: '0.5'
+  read_only: true
+  tmpfs: ['/tmp:size=32m']
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  platform: linux/amd64
+  depends_on:
+    sigbot-postgresql: {condition: service_healthy}
+    sigbot-redis-cluster: {condition: service_healthy}
+x-redis: &redis
+  image: ${AUTHGUARD_REDIS_IMAGE:?select Authguard Redis image}
+  environment: &redis-env
+    REDIS_PASSWORD: ${AUTHGUARD__CACHE__REDIS__PASSWORD:?required}
+    REDISCLI_AUTH: ${AUTHGUARD__CACHE__REDIS__PASSWORD:?required}
+    REDIS_NODES: sigbot-redis-cluster sigbot-redis-cluster-1 sigbot-redis-cluster-2
+    REDIS_CLUSTER_REPLICAS: '0'
+    REDIS_AOF_ENABLED: 'no'
+  mem_limit: 128m
+  cpus: '0.3'
+  platform: linux/amd64
+  healthcheck:
+    test: [CMD-SHELL, 'redis-cli cluster info | grep -q cluster_state:ok']
+    interval: 5s
+    timeout: 5s
+    retries: 40
+services:
+  sigbot-authguard:
+    <<: *authguard
+    command: [authz, --config, /etc/authguard/authguard.yaml]
+    ports: ['127.0.0.1:18485:9090', '127.0.0.1:18489:8080']
+  sigbot-authguard-authn:
+    <<: *authguard
+    command: [authn, --config, /etc/authguard/authguard.yaml]
+    ports: ['127.0.0.1:18484:8082']
+  sigbot-authguard-web:
+    image: ${AUTHGUARD_WEB_IMAGE:?select Authguard Web image}
+    volumes: ['${MARKETPULSE_AUTHGUARD_THEME_DIRECTORY:?prepare Authguard theme}:/usr/share/nginx/html/assets/themes/custom:ro']
+    ports: ['127.0.0.1:18486:8080']
+    mem_limit: 96m
+    cpus: '0.3'
+    platform: linux/amd64
+  sigbot-postgresql:
+    image: ${POSTGRES_IMAGE:?select PostgreSQL image}
+    environment:
+      POSTGRESQL_USERNAME: authguard
+      POSTGRESQL_DATABASE: authguard
+      POSTGRESQL_PASSWORD: ${AUTHGUARD__STORAGE__POSTGRES__PASSWORD:?required}
+      POSTGRESQL_POSTGRES_PASSWORD: ${AUTHGUARD__STORAGE__POSTGRES__PASSWORD:?required}
+    volumes: [authguard-postgres:/bitnami/postgresql]
+    mem_limit: 256m
+    cpus: '0.5'
+    platform: linux/amd64
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U authguard -d authguard']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  sigbot-redis-cluster:
+    <<: *redis
+    environment:
+      <<: *redis-env
+      REDIS_CLUSTER_CREATOR: 'yes'
+  sigbot-redis-cluster-1:
+    <<: *redis
+  sigbot-redis-cluster-2:
+    <<: *redis
+  sigbot-gateway:
+    image: ${ENVOY_PROXY_IMAGE:?select Envoy image}
+    command: [-c, /etc/envoy/envoy.yaml, --log-level, warning]
+    volumes:
+      - ${MARKETPULSE_AUTHGUARD_DIRECTORY:?prepare Envoy runtime}/envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - ${MARKETPULSE_AUTHGUARD_DIRECTORY:?prepare TLS}:/tls:ro
+    ports: ['127.0.0.1:18443:8443']
+    mem_limit: 256m
+    cpus: '0.5'
+    platform: linux/amd64
+volumes:
+  authguard-postgres: {}

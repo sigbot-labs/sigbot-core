@@ -10,7 +10,7 @@ The root Makefile is the full-workspace entry point; direct `cargo build` is sup
 | `make fmt`         | Rust and Web formatting checks                                                        |
 | `make lint`        | Workspace Clippy correctness gate, TypeScript and Helm; advisory lints remain visible |
 | `make lint-helm`   | Dependency check, lint, global and Aliyun image-profile rendering                     |
-| `make test`        | Rust workspace tests, CI helper tests and Playwright UI checks                        |
+| `make test`        | Rust/CI helper tests and Playwright checks (a running Gateway is required)                        |
 | `make e2e`         | The Marketpulse case, Docker followed by Kubernetes                                   |
 | `make e2e-docker`  | The Marketpulse Docker scenario matrix                                                |
 | `make e2e-k8s`     | The Marketpulse Kubernetes scenario matrix                                            |
@@ -19,11 +19,11 @@ The root Makefile is the full-workspace entry point; direct `cargo build` is sup
 make build CARGO_PROFILE=release BUILD_JOBS=2
 make build-rust CARGO_ARGS='--target x86_64-unknown-linux-gnu'
 cd web && npx playwright install chromium
-cd .. && make test
+cd .. && make test-rust test-python
 make e2e IN_CN_GFW=false E2E_TIMEOUT=300
 ```
 
-Make checks `target/` before every Rust build/test/lint task and runs `cargo clean` if it exceeds 10 GiB. Jobs default to two. When the network requires it, set `HTTPS_PROXY=http://127.0.0.1:8800`. Docker builds inherit the proxy and use host networking so the loopback proxy remains reachable. Cross-compilation also requires the target's native libraries and toolchain.
+Make checks `target/` before every Rust build/test/lint task and runs `cargo clean` if it exceeds 20 GiB. Jobs default to two. When the network requires it, set `HTTPS_PROXY=http://127.0.0.1:8800`. Docker builds inherit the proxy and use host networking so the loopback proxy remains reachable. Cross-compilation also requires the target's native libraries and toolchain.
 
 Native TLS, Kafka and allocator dependencies use the host's standard C/C++ toolchain: Linux tools on Linux/WSL, and Xcode or Command Line Tools on macOS. The repository does not override CC/CXX, SDKROOT or the macOS linker and ships no Apple compiler adapters. `Cargo.lock` includes `aws-lc-rs 1.18.2` / `aws-lc-sys 0.46.0`, incorporating the [upstream build fix](https://github.com/aws/aws-lc-rs/pull/1173) that restricts the GCC-specific memcmp probe to affected GCC compilers. The previous lockfile's `aws-lc-sys 0.34.0` also ran that link probe on Clang, exposing a local Xcode/CLT SDK mismatch.
 
@@ -31,7 +31,7 @@ Keep machine-specific SDK/compiler corrections in the developer's local environm
 
 Image/E2E/release tasks probe Docker's registry directly: HTTP 200/401 selects the global catalog; other results select Aliyun. Override with `IN_CN_GFW=true|false` or `IMAGE_SOURCE=aliyun|global`. [images.py](../../use-cases/marketpulse-autonomy-quantification/util/images.py) is the single catalog for base, application, middleware, mock and carrier images. The Aliyun profile rejects foreign image overrides. Mirror selection does not prove that a particular mirror tag has been published; bootstrap should fail on an unavailable image rather than fall back silently.
 
-The only E2E entry point is `use-cases/marketpulse-autonomy-quantification/runner.py`. It owns its case-local virtualenv, deployment, scenarios, timestamped reports and cleanup. `E2E_PYTHON=/path/to/python` selects an existing interpreter. `E2E_ARGS='--rounds 2 --reuse-build'` passes options to this runner; use `--reuse-environment` only for an already owned and initialized fixture. Docker and Kubernetes run sequentially because they share bounded host resources. Local acceptance uses the existing default Colima VM and context `colima` for both backends; do not create or start a separate E2E VM. Kubernetes uses the selected context/KUBECONFIG; `/etc/rancher/k3s/k3s.yaml` is an optional native K3s setting. Check node readiness and disk pressure before deploying; do not remove scheduler protection to force acceptance. The latest shared-VM Kubernetes run executed all 37 default scenarios: 36 passed initially and the Datafeed real-source contract passed on targeted retry after a Hyperliquid timeout. Earlier Docker acceptance passed 35/35. Strategy uses embedded PyO3 with a host-owned language capability policy. See [the handoff](handover.md) for reports, retained resources and remaining acceptance boundaries.
+The only E2E entry point is `use-cases/marketpulse-autonomy-quantification/runner.py`. It owns its case-local virtualenv, deployment, scenarios, timestamped reports and cleanup. `E2E_PYTHON=/path/to/python` selects an existing interpreter. `E2E_ARGS='--rounds 2 --reuse-build'` passes options to this runner; use `--reuse-environment` only for an already owned and initialized fixture. Docker and Kubernetes run sequentially because they share bounded host resources. Local acceptance uses the existing default Colima VM and context `colima` for both backends; do not create or start a separate E2E VM. Kubernetes uses the selected context/KUBECONFIG; `/etc/rancher/k3s/k3s.yaml` is an optional native K3s setting. Check node readiness and disk pressure before deploying; do not remove scheduler protection to force acceptance. Each backend has 12 default scenario groups, with the former two Web groups merged into one browser journey, including Redis Cluster cold recovery and the real Authguard login/IAM UI gate. Strategy uses embedded PyO3 with a host-owned language capability policy. See [the handoff](handover.md#acceptance) for dated execution evidence, retained resources and remaining acceptance boundaries; matrix definitions alone do not prove a live run passed.
 
 Real external-service/PG tests are explicitly ignored by plain `cargo test`; the case runner executes selected targets with actual middleware and records that they ran. Migration invariants are part of the Marketpulse `database`/`schemas` scenarios; there is no separate `migration/tests` project. See [case instructions](../../use-cases/marketpulse-autonomy-quantification/README_CN.md).
 
@@ -60,13 +60,13 @@ The loader reads the exact YAML path, rejects missing/invalid files and unknown 
 
 The Controller converts each frozen node's persisted input contract into `services.component`, includes the generated content in its specification hash, and launches only `sigbot <module> --config /etc/sigbot/runtime/sigbot.yaml`. Kubernetes mounts an owned ConfigMap; Docker uploads an immutable-per-specification file into an owned configuration volume before starting the process. Both resources are removed with their worker. These files contain Secret references, while Secret values continue to come from the operator-provisioned runtime environment.
 
-The embedded Strategy executor uses RestrictedPython for builtins/import capability controls. Install the runner requirements before native execution. A virtualenv can be selected with `PYO3_PYTHON`; its site-packages must be on `PYTHONPATH` for the embedded interpreter. The E2E runner supplies its own interpreter package paths when executing Rust integration tests. Old `worker_binary` configuration is rejected.
+The embedded Strategy executor uses RestrictedPython for builtins/import capability controls. Install the runner requirements before native application execution. `make test-rust` prepares the unified case dependencies and supplies that interpreter's site-packages on `PYTHONPATH`, preserving existing entries. The E2E runner supplies the same package paths for Rust integration tests. `make test-python` runs the CI helper tests with the standard library. The use case owns its real E2E verifiers and contains no tests of those verifiers or their fixture helpers. `PYO3_PYTHON` selects the build-time Python ABI. Old `worker_binary` configuration is rejected.
 
 The logging component, crate, module, startup command, and configuration references are named `logger` (formerly `logservice`). Existing immutable `log_chunk` business storage is unchanged. Update persisted Workflow node module names before launching existing workflows with the new version.
 
 ## Database migrations
 
-Apply the one final-state baseline with the schema owner's credentials before starting an application:
+Apply the immutable 20261031000000 baseline and subsequent additive migrations with the schema owner's credentials before starting an application. The 20261125000000 migration adds per-principal in-app read receipts without changing delivery or financial facts:
 
 ```bash
 sigbot migrate --config etc/sigbot.yaml
@@ -111,13 +111,12 @@ cargo test -p sigbot-core --test authenticated_workflow_api -- --ignored
 
 The second command requires a dedicated migrated `MARKETPULSE_DATABASE_URL`. Tests cover concurrent identity isolation, signatures/expiry, action/path/tenant mismatch, deny precedence, scoped SQLite/PostgreSQL access and transactional repeated-start behavior over real TCP using the official signing SDK. They do not replace Hosted Login browser or actual worker acceptance.
 
-Where the sibling Authguard chart-integrator is installed, its additional validation is:
-
-```bash
-HTTPS_PROXY=http://127.0.0.1:8800 python3 ~/authguard/.agents/skills/authguard-chart-integrator/scripts/validate.py \
-  --chart deploy/helm/sigbot --set sigbot.api.enabled=false
-```
-
-A command recipe is not evidence that it ran; keep actual results in case reports and the [handover](handover.md#acceptance).
+The default matrix deploys the vendored Authguard chart and runs `web` with a generated test domain, CA, users and scoped grants. It uses actual AuthN/AuthZ/Web and Envoy, including the account menu's IAM Console routes and application theme. It needs neither a sibling Authguard checkout nor a saved browser session. Authguard 2.3.2 supplies its official ESM Module Federation remote at the shared Gateway origin.
+The host shares compatible React 19.3.0 singletons, mounts management pages in Shadow DOM,
+and preserves its header/workspace state; its build no longer patches or republishes Authguard Web.
+The upstream management API prefix is /auth/management/api/*, leaving Sigbot /api/* intact.
+All browser evidence is under one `web/` directory. Keep actual results in case reports and the [handover](handover.md#acceptance).
 
 The current use-case deployment links the official Dockerfile/ignore/Helm assets. CI prepares official images once before both `--reuse-build` matrices. Workflow acceptance uses official-image component containers on Docker and Kubernetes, with Kubernetes-owned middleware and separate host port forwards. The new OTEL gate checks committed-order counters and volume at the pipeline snapshot, actual exported message spans and live workload logs; matrix/render/unit checks do not substitute for a fresh complete live report.
+
+Product browser checks now load the published Authguard menu remotes. Run them against a deployed business Gateway after the case runner has prepared Docker, for example `SIGBOT_WEB_URL=https://sigbot.e2e.test:18443 SIGBOT_WEB_TEST_HOST=sigbot.e2e.test SIGBOT_WEB_TEST_INSECURE_TLS=true make test-web` for this case-local CA. CI derives the host and port from case configuration, runs these browsers before Docker cleanup, then starts Kubernetes. `make test` also includes these browsers and requires the same Gateway settings. The default preview remains available for development, with a visible per-item failure state if the remote is unavailable.

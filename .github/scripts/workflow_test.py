@@ -44,7 +44,7 @@ class WorkflowTests(unittest.TestCase):
         for command in [
             "make build",
             "make fmt lint",
-            "make test",
+            "make test-rust test-python",
             "make build-rust CARGO_ARGS=--all-targets",
         ]:
             self.assertIn(
@@ -62,9 +62,17 @@ class WorkflowTests(unittest.TestCase):
             command = by_id[name]["run"]
             self.assertIn("make " + target, command)
             self.assertIn("--reuse-build", command)
-            self.assertIn("--cleanup-after-run", command)
+            if name == "e2e-kubernetes":
+                self.assertIn("--cleanup-after-run", command)
             self.assertNotIn("--scenario", command)
             self.assertNotIn("continue-on-error", by_id[name])
+        self.assertLess(ids.index("e2e-docker"), ids.index("web"))
+        self.assertLess(ids.index("web"), ids.index("docker-cleanup"))
+        self.assertLess(ids.index("docker-cleanup"), ids.index("k3s"))
+        self.assertIn("SIGBOT_WEB_URL", by_id["web"]["run"])
+        self.assertIn("make test-web", by_id["web"]["run"])
+        self.assertIn("always()", by_id["docker-cleanup"]["if"])
+        self.assertIn("--cleanup", by_id["docker-cleanup"]["run"])
         for job in self.ci["jobs"].values():
             self.assertNotEqual(job.get("permissions", {}).get("packages"), "write")
             for step in job["steps"]:

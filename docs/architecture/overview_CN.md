@@ -18,6 +18,15 @@ AI 永远不直接下单。市场无法判断、置信度过低、评估已过�
 Envoy Gateway 统一路由所有受保护的 HTTP、A2A 和外部 MCP 请求；Authguard 统一负责
 身份认证与授权。
 
+Authguard 是默认启用的静态 Helm 中间件依赖，AuthN/AuthZ/Web、Envoy Gateway 与专属
+存储分别作为独立服务随平台 Release 部署；不以空 Namespace 或调用方自造会话代替。
+默认共用平台 Namespace，租户 Worker 仍在独立 Namespace。Gateway 将登录、账户安全
+及 IAM Console 页面转至 Authguard Web；业务平台通过 Helm 主题 ConfigMap 定制登录样式。
+Authguard 2.3.2 Web 通过同源 ESM Module Federation 暴露页面。个人菜单还组合其独立语言、主题、IAM 导航、凭据与退出模块；Sigbot 拥有菜单壳层、Paper/Live 和会话生命周期。
+Sigbot 保留 Header 与工作区状态，远程模块拥有 Shadow DOM 隔离的管理侧栏与页面；
+一个个人菜单统一 Paper/Live、语言、外观与管理凭据。
+E2E 自行生成 mock 域名、证书及测试用户，真实运行上述内部服务，只在外部数据/交易/模型边界使用 mock。
+
 ![Sigbot 逻辑架构：控制区与编号的 Workflow、支付调用流程](assets/sigbot-logical-architecture.svg)
 
 物理图展示平台 Namespace、隔离的远程 Docker/Kubernetes Worker、由 mcpfather 独立
@@ -316,7 +325,7 @@ Schema Owner 执行迁移；应用账户仅有 DML，不能有 Schema、Trigger 
 
 ## 部署与 Bootstrap 契约
 
-Helm 的应用模板按 `std-api/a2a-api/controller` 分域，九组件由 Controller 动态创建。中间件以标准子依赖归档直接存放在 `charts/`，不设置 Wrapper Chart。普通业务库使用 Bitnami PostgreSQL Chart 及默认镜像；TimescaleDB 使用 Timescale 官方 Chart/镜像；pgvector 使用官方 pgvector 镜像和独立 PostgreSQL Chart 实例。三者具有独立地址、凭据和数据卷，平台和租户均不得隐式合并。Redis Cluster 采用 CloudPirates 上游 Chart 和 Redis 官方镜像；控制器与平台共享恢复程序，调用官方 redis-cli 创建及重新连接集群，禁止通过重置节点 ID、槽位或数据来伪造恢复。扩展初始化分别加载 `migration/20261031000000/postgres/init.timescaledb.sql` 和 `init.vector.sql`；普通业务迁移不安装这两种扩展。ConfigMap 与 Secret 分离，Deployment 带配置校验和。Authguard 默认启用并独立部署在 IAM namespace，拥有独立 PostgreSQL/Redis 凭据和 Bootstrap。
+Helm 的应用模板按 `std-api/a2a-api/controller` 分域，九组件由 Controller 动态创建。中间件以标准子依赖归档直接存放在 `charts/`，不设置 Wrapper Chart。普通业务库使用 Bitnami PostgreSQL Chart 及默认镜像；TimescaleDB 使用 Timescale 官方 Chart/镜像；pgvector 使用官方 pgvector 镜像和独立 PostgreSQL Chart 实例。三者具有独立地址、凭据和数据卷，平台和租户均不得隐式合并。Redis Cluster 采用 CloudPirates 上游 Chart 和 Redis 官方镜像；控制器与平台共享恢复程序，调用官方 redis-cli 创建及重新连接集群，禁止通过重置节点 ID、槽位或数据来伪造恢复。扩展初始化分别加载 `migration/20261031000000/postgres/init.timescaledb.sql` 和 `init.vector.sql`；普通业务迁移不安装这两种扩展。ConfigMap 与 Secret 分离，Deployment 带配置校验和。Authguard 默认启用，在平台 Release namespace 中作为独立中间件部署，拥有独立 PostgreSQL/Redis 服务、凭据和 Bootstrap。
 
 `setup-secret-common.sh` 及 Kubernetes/AWS/GCP/Vault 同族脚本校验 `sigbot-secret.env.example` 的唯一 Canonical Payload 后同步目标 Secret，失败必须中止安装。同一 PostgreSQL/Redis 凭据值映射到中间件启动与中央强类型配置，Values 只存引用；Runtime Secret 轮换需递增 `secrets.revision`。平台工作负载启动前通过迁移 InitContainer 应用基线；Controller 按各 Cluster 记录选择 Provider，不设置全局 Docker/Kubernetes 开关。
 
@@ -326,18 +335,18 @@ Strategy 用户代码通过 PyO3 内嵌在 Rust 服务中，使用宿主控制�
 
 ## 实现对齐
 
-| 范畴                 | 已实现边界                                                                                              | 尚缺证据或产品能力                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| API 与 IAM           | HTTP CRUD、MCP/A2A 出口使用显式 Authguard Request Identity 和 Core PostgreSQL/SQLite Repository         | 真实 Hosted Login、生产域名/TLS，以及登录浏览器保存/启动/Trace 全链仍需外部凭据          |
-| Controller           | 独立协调九类组件及 Docker/Kubernetes 上强类型 Redis/pgvector/TimescaleDB/EMQX                           | 最新四中间件 Reconciler 已有 Manifest/编译测试，但尚未完成一次新的真实集群全生命周期复验 |
-| Datafeed             | 已有 REST/MCP/A2A 社交摄取、政策 RSS、持久历史、LATEST/AS_OF 快照与 Binance/Hyperliquid 公共行情        | 完整清算热力图、借贷/资金费率/持仓比和更多交易所仍未完成                                 |
-| Evaluator            | 已消费 Feed、调用有界 LLM、分离事实/推断、保存案例并发布版本化五态 Snapshot                             | 真实模型质量/校准与生产 pgvector 记忆质量未验收                                          |
-| Strategy Runner      | 已实现事务 State 草稿、串行回调、类型化 Effects、查询/服务结果、内嵌能力限制、Checkpoint 与只发布 Signal        | Redis 热缓存、通用分布式增量/模型分片未实现                                              |
-| Order 与 Wallet      | 已实现预占先行、硬风控、Prepared Submission、未知结果对账、不可变执行、平衡账本/投影和事务 Inbox/Outbox | 实盘结算、长期对账、公司行动/保证金和真实跨所补偿未验收                                  |
-| Backtest             | 已实现冻结历史、虚拟时钟、回放屏障、确定性撮合/费用、挂单与隔离回放                                     | 深度队列、真实部分流动性/延迟及全部模型分片等价不在当前模拟器范围                        |
-| Notifier 与 Exporter | 站内/Email/Telegram 状态及 Kafka/Google Sheets Sink 已有类型化请求、Checkpoint、重试和幂等边界          | 真实 SMTP/Telegram/Sheets 凭据与 Kafka 多 Broker 故障切换未验收                          |
-| Logger               | 已实现 SQLite WAL 持久 ACK、S3 条件创建不可变分块、哈希校验、PG Cursor 和 Python/Rust 采集              | 宿主卷损毁、生产桶保留/多副本及所有 Rust 宿主采集仍待完成                                |
-| Messager             | 已实现 MQTT QoS1 持久会话、手动 ACK、作用域 Topic、Inbox/Outbox、补放、背压和临时响应配对               | Broker 磁盘灾难与持续压力测试仍缺；Local 明确不具备持久等价性                            |
+| 范畴                 | 已实现边界                                                                                                          | 尚缺证据或产品能力                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| API 与 IAM           | 显式 Authguard 身份；内置真实 AuthN/AuthZ/Web 与 Envoy；可复现 E2E 覆盖主题、登录、IAM Console 和认证 Workflow 控制 | 生产域名/身份提供商按部署配置；Workflow UI 验收与完整 Runtime 执行分别记录证据           |
+| Controller           | 独立协调九类组件及 Docker/Kubernetes 上强类型 Redis/pgvector/TimescaleDB/EMQX                                       | 最新四中间件 Reconciler 已有 Manifest/编译测试，但尚未完成一次新的真实集群全生命周期复验 |
+| Datafeed             | 已有 REST/MCP/A2A 社交摄取、政策 RSS、持久历史、LATEST/AS_OF 快照与 Binance/Hyperliquid 公共行情                    | 完整清算热力图、借贷/资金费率/持仓比和更多交易所仍未完成                                 |
+| Evaluator            | 已消费 Feed、调用有界 LLM、分离事实/推断、保存案例并发布版本化五态 Snapshot                                         | 真实模型质量/校准与生产 pgvector 记忆质量未验收                                          |
+| Strategy Runner      | 已实现事务 State 草稿、串行回调、类型化 Effects、查询/服务结果、内嵌能力限制、Checkpoint 与只发布 Signal            | Redis 热缓存、通用分布式增量/模型分片未实现                                              |
+| Order 与 Wallet      | 已实现预占先行、硬风控、Prepared Submission、未知结果对账、不可变执行、平衡账本/投影和事务 Inbox/Outbox             | 实盘结算、长期对账、公司行动/保证金和真实跨所补偿未验收                                  |
+| Backtest             | 已实现冻结历史、虚拟时钟、回放屏障、确定性撮合/费用、挂单与隔离回放                                                 | 深度队列、真实部分流动性/延迟及全部模型分片等价不在当前模拟器范围                        |
+| Notifier 与 Exporter | 站内/Email/Telegram 状态及 Kafka/Google Sheets Sink 已有类型化请求、Checkpoint、重试和幂等边界                      | 真实 SMTP/Telegram/Sheets 凭据与 Kafka 多 Broker 故障切换未验收                          |
+| Logger               | 已实现 SQLite WAL 持久 ACK、S3 条件创建不可变分块、哈希校验、PG Cursor 和 Python/Rust 采集                          | 宿主卷损毁、生产桶保留/多副本及所有 Rust 宿主采集仍待完成                                |
+| Messager             | 已实现 MQTT QoS1 持久会话、手动 ACK、作用域 Topic、Inbox/Outbox、补放、背压和临时响应配对                           | Broker 磁盘灾难与持续压力测试仍缺；Local 明确不具备持久等价性                            |
 
 各组件文档拥有详细契约和能力状态。精确验证基线与下一步工作见 Coding Agent 交接文档：
 [开发交接与验收](../development/handover.md)。

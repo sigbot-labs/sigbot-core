@@ -94,7 +94,17 @@ class RuntimeConfiguration:
             properties.update(
                 symbol="BTCUSDT",
                 poll_interval_ms="5000",
-                binance_endpoint="https://api.binance.com",
+                binance_endpoint=self.context.endpoint("policy"),
+                active_sources=json.dumps(
+                    [
+                        {
+                            "source": "binance",
+                            "provider": "binance_spot",
+                            "symbols": {"BTCUSDT": "BTCUSDT"},
+                            "endpoint": self.context.endpoint("market"),
+                        }
+                    ]
+                ),
                 snapshot_input_node_ids="5",
                 compute_input_node_ids="5",
             )

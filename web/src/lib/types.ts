@@ -1,16 +1,27 @@
-export type PageName =
-  | "overview"
-  | "market"
-  | "workflows"
-  | "sources"
-  | "exchanges"
-  | "workers";
-export type DeploymentEnvironment = "dev" | "sit" | "uat" | "prod";
+export const pageNames = [
+  "overview",
+  "market",
+  "workflows",
+  "sources",
+  "exchanges",
+  "workers",
+  "access-management",
+  "account-security",
+] as const;
+export type PageName = (typeof pageNames)[number];
+export type DeploymentEnvironment = string;
 export type ExecutionMode = "live" | "paper" | "backtest";
 export interface Identity {
   principal_id: string;
   tenant_id: string;
   action: string;
+}
+export interface AuthguardSession {
+  principal: {
+    principalId: string;
+    kind: string;
+    trustedClaims: Record<string, unknown>;
+  };
 }
 export interface RunEvent {
   run_id: string;
@@ -40,6 +51,7 @@ export interface Notification {
   seq: number;
   producer_node_id: number;
   channel: string;
+  recipient: string;
   read: boolean;
   title: string;
   body: string;

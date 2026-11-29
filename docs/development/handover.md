@@ -6,6 +6,149 @@
 
 <a id="acceptance"></a>
 
+## 2026-11-29：Authguard 2.3.2 与个人菜单 MF
+
+Chart、官方 AuthN/AuthZ/Web 镜像及原生 Chart.lock 已固定为 2.3.2；延续默认随业务 Helm 部署和 E2E mock 域名。
+个人菜单组合官方 LanguageMenuItem、ThemeMenuItem、AccessManagementMenuItem、ApiTokenMenuItem、SignOutMenuItem，Host 拥有头像/容器、Paper/Live、导航与会话清理。
+菜单使用隔离的 constructed stylesheet，保持中文 | EN、图标主题和 240px；首次菜单/页面激活前不加载 remote。
+
+Host 构建、8 项真实网关产品浏览器检查和 9 项 CI 辅助检查通过；上游标准 scenario 32 的 23 项检查通过（生产 ESM 与浏览器、显式 HTTP API 夹具）。
+[最终 Docker 默认矩阵](../../use-cases/marketpulse-autonomy-quantification/reports/20261129073908/summary.md) **12/12 组、37 项通过**，含 37 张截图。
+[最终 Kubernetes 默认矩阵](../../use-cases/marketpulse-autonomy-quantification/reports/20261129074854/summary.md) **12/12 组、39 项通过**；两端共 74 张截图，镜像平台 manifest 身份一致。
+[完整验收、图集和产物来源](../../use-cases/marketpulse-autonomy-quantification/reports/20261129074854/acceptance.md)记录了离线退出失败/重试、等待状态和成功后的 Cookie/API 拒绝验证。
+最初 Docker UI 失败保留在 20261129072727；修复菜单样式后，20261129073719 专项及上述最终完整矩阵通过，未改写原始失败记录。
+
+CI 将产品浏览器检查安排到真实 Docker Gateway 启动之后，并在 Kubernetes 前执行有所有权校验的 Docker 清理；域名和端口从用例配置派生。
+Docker 已停止、卷保留；Kubernetes 平台与主链保留。临时 swap 共 1 GiB 已全部回收；原有 2 GiB 与 fstab 保持，节点 Ready、无 MemoryPressure。
+上游采用未修改的正式镜像；本节记录本地验收，远端 CI 与发布状态以 PR 检查和 Release 产物为准。
+
+## 2026-11-29：Authguard 2.3.1 配置升级，实际镜像联调待跳板恢复
+
+[本轮验收范围与阻塞](../../use-cases/marketpulse-autonomy-quantification/reports/20261129010551/acceptance.md)：
+官方 OCI Chart、AuthN/AuthZ/Web 镜像目录和 E2E 来源记录已固定为 2.3.1，原生 Chart.lock 已更新；旧 2.3.0 tgz 移除。
+沿用统一 Envoy/MF UI、默认随平台部署和可复现的 mock 域名；2.3.1 的 React 契约仍为 19.3.0。
+Host 构建、8 项产品浏览器检查及双镜像源/中间件启停渲染通过。
+与 v2.3.1 完全一致的上游 Web/use-case Git 树通过标准 scenario 32 的 16 项检查，使用生产 ESM 与真实浏览器、显式 HTTP API 夹具。
+
+官方镜像 manifest 已核对，尚未拉取。必需的 mirror-pull.sh 跳板 root@47.84.96.66:22 持续 SSH banner 超时，已请求恢复 SSH 或提供授权跳板地址。
+Docker/Kubernetes 的 2.3.1 真实后端矩阵尚未执行，不沿用旧版本 PASS。为串行验收已通过标准 runner 清理本用例旧 Kubernetes 命名空间；Docker 停止、卷保留。
+未增加临时 swap、未删除正式命名镜像；其余共享项目的身份/配置对比见报告。
+
+## 2026-11-28：Authguard 2.3.0 Module Federation 候选集成
+
+[候选验收与正式发布阻塞](../../use-cases/marketpulse-autonomy-quantification/reports/20261128041030/acceptance.md)：
+Host 已使用 ESM remote、React 19.3.0 单例、Shadow DOM 管理区域及同一 Header；旧 iframe、postMessage 和覆盖式 Web 源码镜像已移除。
+个人菜单宽 240px，两种语言均显示 中文 | EN，主题仅显示图标；白名单查询参数适配 AuthN 的无 hash 回跳。
+Sigbot 产品浏览器测试 8 PASS，CI 辅助测试 9 PASS，双源部署渲染通过。
+
+真实 Docker/Kubernetes 默认业务部分分别 36/38 项通过；修复构建的 MF 专项两端通过，包含四页、返回/历史、窄屏、会话恢复和真实 Web 故障恢复。
+这些结果不能记为发布原版 2.3.0 完整通过：原版远端 PolicyPage 有旧集合残留，真实 API 2 行而 UI 3 行。
+Authguard 源库已按要求完成最小请求代际/集合切换修复，仅一个生产页面与两个 E2E 文件变更。
+标准 scenario 32 的新增回归在旧源码上复现 undefined 残留行，修复后 12 项检查通过（真实生产 ESM 与浏览器，HTTP API 为显式夹具）；未提交、未发布。
+正式默认仍指向发布原版，待上游发布修复版本后升级。
+
+authguard-web 与 charts/authguard 已公开，GHCR 匿名接口均返回 200；官方 OCI 2.3.0 Chart 拉取成功，内容 SHA-256 与 Release 附件相同。
+Helm 已原生生成 Chart.lock；使用现有官方仓库索引缓存绕过 Prometheus 索引下载超时，未修改仓库地址或其他依赖版本。
+[更新锁文件后的基础设施渲染复验](../../use-cases/marketpulse-autonomy-quantification/reports/20261128123656/summary.md)通过。
+后端 authguard 匿名接口 200；其跳板磁盘满已通过流式 registry 复制绕过，没有删除命名镜像。
+Docker 停止、卷保留，Kubernetes 候选环境保留；新增 1.5 GiB swap 已回收，旧 2 GiB 保留。
+
+## 2026-11-25：统一壳层、嵌入式 IAM 与量化科技风
+
+[最终验收与 62 张真实截图](../../use-cases/marketpulse-autonomy-quantification/reports/20261125071202/acceptance.md)：
+Docker 完整默认矩阵 **12/12 组、37 项 PASS**，最终页面另经 Docker UI 复验；
+Kubernetes 最终重建后的完整默认矩阵 **12/12 组、39 项 PASS**。两端最终 UI 镜像与运行二进制身份已核对。
+
+原 web-full 合入唯一 web；每套均为全新会话、同一标签页，经真实 Envoy 访问业务、登录与 IAM。
+IAM / 账户安全嵌入 Sigbot 壳层，去掉重复顶栏、侧栏及 Token 长输入栏；
+Paper/Live 第一项、ZH/EN、Light/Dark、Access Management 与掩码管理凭据统一到个人菜单。
+深色量化主画布与浅色主题统一，缺少估值时保持真实空态。
+IAM 角色逐项匹配真实 API；展示补丁排除旧资源残留和过期响应。
+身份查询独立于语言/交易模式，切换语言后保持已登录展示；已加入真实 UI 断言。
+
+协调 sigbot-authguard-web 镜像使用固定公开上游、展示集成哈希及共享设计变量；
+Makefile、CI 发布、Chart 打包和图集/来源归档同步。前端产品测试 **5 PASS**、CI 辅助检查 **9 PASS**，
+两前端构建、格式、双源部署渲染与 Chart 打包通过。用例 tests 目录删除，不为 E2E 验证器/辅助代码编写单元测试。
+
+中途缩容误判了用例数据库的临时卷，清空了验收数据；空库 UI 失败记录保留。
+之后完整重建并运行 Kubernetes，最终结果采用该次真实业务事实和 UI 验收，未改写中间失败。
+
+Docker 停止、卷保留；Kubernetes 平台与主链保留。仅使用既有默认 Colima，
+本轮新增 1 GiB + 512 MiB 临时 swap 已回收，原有 2 GiB 保留，未修改 fstab。
+共享 VM 的换页、I/O 等待和既有故障 Pod 重启差异如实归档；其他项目控制器/PVC 身份与配置、
+41 个 Pod UID 保持。最终节点 Ready，三个 Pressure 条件均为 False。
+
+## 2026-11-25：同源 Sigbot 业务 UI、运行模式与个人设置
+
+[完整默认矩阵与业务截图](../../use-cases/marketpulse-autonomy-quantification/reports/20261125032123/acceptance.md)：
+Docker **13/13 组（38 项）**、Kubernetes **13/13 组（40 项）**，两套均为修复后一次完整运行，
+使用相同运行/Web 镜像和二进制，保留 **74 张真实浏览器截图**。
+
+浏览器从 Sigbot 工作台经同源 Envoy 登录，实测实际成交计数、入库行情/新闻、连接创建刷新、
+主链 Workflow 事件/trace、通知已读、Worker 查询、五节点保存重开及启停请求；
+IAM 在同源新标签页打开，退出后业务 API 拒绝访问。UI 不再绕过 Gateway 或仅以空页面导航计通过。
+补齐领域拥有的工作台 HTTP 查询；追加 20261125000000 已读回执迁移，原基线不改写，
+按用户隔离已读且重复确认幂等；SQLite UUID 文本适配同步修正。
+
+右上角第一项 Paper/Live，默认 Paper，Live 确认及 Header 区别配色持续显示；
+客户端选项进入启动请求并在服务端事务内校验，活跃 Run 保持冻结模式。
+ZH/EN、白天/暗夜、刷新保留、环境往返及存储异常下指示/请求一致性均实测。
+密码登录用例关闭可选钱包登录，浏览器 DNS 限于本 case；上游背景 Reown 请求阻断并单独记录。
+
+Rust **218 PASS / 61 ignored**、Python **19 PASS**、前端 Playwright **5 PASS**，
+Clippy correctness、格式/类型、结构及双镜像源部署渲染通过。
+交易使用正式 Paper；Live 只验视图/模式保护，未受理 Live 交易 Run；财务空态与其他架构边界见报告。
+Docker 停止且卷保留，Kubernetes 保留；新增 1 GiB 临时 swap 已回收、原有 2 GiB 未持久配置。
+共享项目身份及配置保持，已有故障的重启差异如实归档，节点无资源 Pressure。
+
+## 2026-11-22：Authguard 真实中间件与可复现完整矩阵
+
+[完整验收、架构对应范围和资源记录](../../use-cases/marketpulse-autonomy-quantification/reports/20261122091807/acceptance.md)：
+Docker **13/13 组（38 项）**、Kubernetes **13/13 组（40 项）**，各来自修复后一次完整默认矩阵运行。
+使用同一新构建的正式镜像与二进制，保留 **38 张真实浏览器截图**。
+
+Authguard 默认随业务 Helm 作为独立中间件部署，AuthN/AuthZ/Web、专用 PostgreSQL/Redis 及 Envoy 均真实运行。
+登录、业务主题和账号菜单 Access Management 的 IAM Principal/Policy 页面已实测；
+内部 Datafeed 使用实际 AuthZ Check 签发的工作流范围凭据。
+runner 自动生成 mock 域名、证书、用户及授权，无需生产域名、既有会话或相邻仓库。
+Authguard Web 镜像不可获取时，从公开上游固定提交及原始 Dockerfile/lockfile 构建并保留来源证据。
+
+两套主链各完成两笔正式 Paper 成交及执行入账，两次隔离历史回放经济结果相同且重启幂等。
+外部社交、行情/政策与模型 API 明确 mock；实盘、付费支线及其他架构待办见完整报告。
+修复 Redis 夹具 CPU 调度余量、Gateway/API 冷启动等待，以及有界 Jaeger 的观测时序。
+OTEL s55–s57 紧接主链核验，原断言和严格结构门禁保留；早期失败/中断不计通过。
+Rust **217 PASS / 61 ignored**、Python **19 PASS**、Web Playwright **2 PASS**，
+最终 Clippy correctness、格式/类型与双镜像源部署渲染通过。
+
+Docker 停止且卷保留，Kubernetes 保留验收；仅复用默认 Colima。
+本轮新增 1 GiB 临时 swap 已安全回收，既有 2 GiB 随环境保留且未写入 fstab。
+共享项目 26 个控制器、6 个 PVC、41 个 Pod 的身份及配置保持；已有故障的重启差异如实记录。
+节点无 Memory/Disk/PID Pressure，原始资源采样与最终状态一并归档。
+
+## 2026-11-21：完整默认矩阵重新实测
+
+[本轮验收与架构对应范围](../../use-cases/marketpulse-autonomy-quantification/reports/20261121054352/acceptance.md)：
+Docker **12/12 组（36 项）**、Kubernetes **12/12 组（38 项）**，分别来自一次完整默认矩阵运行。
+两套使用同一正式镜像及 Sigbot 二进制 SHA-256；本轮复用已有构建，原生集成测试执行前检查新鲜度。
+每套主链实际完成两笔成交和 Wallet 入账；各自两次隔离历史回放经济结果一致、重启不重复入账。
+Controller/CNI、Redis 冷恢复、MQTT 补放、补偿、交付审计与全部 OTEL 检查通过，保留 18 张真实浏览器截图。
+
+修复正式 Compose 的 EMQX 健康检查：CLI 探针实测超过 5 秒，繁忙时也超过 15 秒；
+改用上游 Chart 相同的本地 `/status` HTTP 探针，实测约 0.16 秒，仍保留真实 MQTT 验证。
+两次准备阶段诊断中断保留，不计通过；修复后重新完整执行 Docker，再完整执行 Kubernetes。
+构建文档同步修正 20 GiB target 守卫和当前矩阵说明，CI 辅助测试 9/9 通过。
+
+仅使用现有默认 Colima，Docker 工作负载停止、卷保留，Kubernetes 平台与主链保留。
+临时补偿、回放及 Redis 夹具已停止或清理，日志和持续资源采样保留。
+VM 的临时 2 GiB swap 随验收环境保留，未写入 fstab；安全回收条件及命令见本轮验收记录。
+其他项目 29 个控制器、6 个 PVC、45 个 Pod 身份保持；原有 Authguard 故障继续存在，
+部分既有容器重启计数增加，具体差异见报告，不能表述为共享集群全部健康或零重启。
+节点无 Memory/Disk/PID Pressure。
+
+真实 Authguard 登录专项 `web-full` 缺少浏览器会话，未执行；默认 Web 场景通过不等同于认证保存、启动验收。
+主链使用正式组件验收夹具，外部社交源和 LLM 明确模拟，不宣称实盘资金、生产 RAG 质量、
+九组件全部由客户 Workflow 调度、全部组件数据库访问迁移或 Agentvault 支付 SDK 已验收。
+
 ## 2026-11-17：标准 Chart、三库分离与纵向场景最终验收
 
 [最终验收与逐项证据](../../use-cases/marketpulse-autonomy-quantification/reports/20261116161635/acceptance.md)：

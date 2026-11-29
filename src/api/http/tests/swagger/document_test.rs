@@ -33,6 +33,16 @@ fn document_covers_current_scoped_api_and_security() {
         assert!(operation["responses"]["202"].is_object());
         assert!(operation["requestBody"].is_null());
     }
+    for path in [
+        "/api/v1/overview",
+        "/api/v1/market",
+        "/api/v1/notifications",
+        "/api/v1/workflows/{id}/events",
+    ] {
+        assert!(document["paths"][format!("/sigbot{path}")]["get"].is_object());
+    }
+    assert!(document["paths"]["/sigbot/api/v1/notifications/read"]["post"]["requestBody"].is_object());
+    assert!(document["components"]["schemas"]["InAppNotificationKey"].is_object());
 }
 
 #[test]

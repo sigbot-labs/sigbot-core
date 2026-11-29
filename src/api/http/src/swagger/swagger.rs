@@ -79,6 +79,7 @@ impl SwaggerHttpApi {
             .schema_from::<ResourceCommand>()
             .schema_from::<Domain>()
             .schema_from::<ResourceOperation>()
+            .schema_from::<sigbot_types::notifier::inbox::InAppNotificationKey>()
             .security_scheme(
                 "authguard_bearer",
                 SecurityScheme::Http(
@@ -142,6 +143,54 @@ impl SwaggerHttpApi {
                 .response("202", Response::new("Lifecycle request accepted; returns run_id"))
                 .response("404", Response::new("Workflow not found in the authorized scope"));
         }
+        if id == "workflow_start" {
+            operation = operation.parameter(ParameterBuilder::new()
+                .name("X-Sigbot-Execution-Mode").parameter_in(ParameterIn::Header)
+                .description(Some("Workspace trading mode: paper (default) or live. Must match the frozen Workflow; paper also permits backtest."))
+                .required(Required::False).schema(Some(ObjectBuilder::new().schema_type(Type::String))).build());
+        }
+        if id == "workflow_events" {
+            operation = operation
+                .parameter(
+                    ParameterBuilder::new()
+                        .name("id")
+                        .parameter_in(ParameterIn::Path)
+                        .required(Required::True)
+                        .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
+                        .build(),
+                )
+                .response("404", Response::new("Workflow not found"));
+        }
+        if id == "market_recent" {
+            for name in ["source", "category"] {
+                operation = operation.parameter(
+                    ParameterBuilder::new()
+                        .name(name)
+                        .parameter_in(ParameterIn::Query)
+                        .required(Required::False)
+                        .schema(Some(ObjectBuilder::new().schema_type(Type::String)))
+                        .build(),
+                );
+            }
+        }
+        if id == "notification_read" {
+            operation = operation
+                .request_body(Some(
+                    RequestBodyBuilder::new()
+                        .required(Some(Required::True))
+                        .content(
+                            "application/json",
+                            ContentBuilder::new()
+                                .schema(Some(utoipa::openapi::Ref::from_schema_name("InAppNotificationKey")))
+                                .build(),
+                        )
+                        .build(),
+                ))
+                .response(
+                    "404",
+                    Response::new("In-app delivery not found in the authorized scope"),
+                );
+        }
         operation.build()
     }
 
@@ -173,6 +222,45 @@ impl SwaggerHttpApi {
                 format!("workflow_{action}"),
                 format!("{action} workflow asynchronously; returns the durable run_id"),
             ));
+        }
+        for (path, method, tag, id, summary) in [
+            (
+                "/api/v1/overview",
+                HttpMethod::Get,
+                "workflow",
+                "workspace_overview",
+                "Read tenant-scoped workflow and execution totals",
+            ),
+            (
+                "/api/v1/workflows/{id}/events",
+                HttpMethod::Get,
+                "workflow",
+                "workflow_events",
+                "Read persisted workflow events and W3C trace context",
+            ),
+            (
+                "/api/v1/market",
+                HttpMethod::Get,
+                "datasource",
+                "market_recent",
+                "Read persisted market and news facts",
+            ),
+            (
+                "/api/v1/notifications",
+                HttpMethod::Get,
+                "notifier",
+                "notification_inbox",
+                "Read authorized in-app deliveries and viewer-specific receipts",
+            ),
+            (
+                "/api/v1/notifications/read",
+                HttpMethod::Post,
+                "notifier",
+                "notification_read",
+                "Idempotently acknowledge an in-app delivery for the current principal",
+            ),
+        ] {
+            operations.push((path.into(), method, tag, id.into(), summary.into()));
         }
         operations
     }
