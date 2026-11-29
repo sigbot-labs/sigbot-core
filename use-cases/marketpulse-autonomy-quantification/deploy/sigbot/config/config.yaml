@@ -11,6 +11,7 @@ endpoints:
   authguard_grpc: 127.0.0.1:18489
   market: http://127.0.0.1:18487
   policy: https://127.0.0.1:18488
+  etcd: http://127.0.0.1:12379
 scope:
   env: e2e
   tenant_id: 0192f7b2-5c00-7000-8000-000000000001
@@ -53,7 +54,8 @@ deployment:
   components:
   - directory: authguard
     release: authguard
-    backends: [docker]
+    backends:
+    - docker
     images: {}
   - directory: mock-market-api
     release: mock-market-api
@@ -76,6 +78,7 @@ deployment:
       pgvector.image: PGVECTOR_IMAGE
       timescaledb.image: TIMESCALE_IMAGE
       timescaledb.curlImage: GRAFANA_DOWNLOAD_IMAGE
+      etcd.image: ETCD_IMAGE
     values_files:
     - deploy/sigbot/config/values-override.yaml
     - .runtime/sigbot-values.yaml
@@ -149,12 +152,14 @@ deployment:
   - TIMESCALE_IMAGE
   - REDIS_IMAGE
   - GRAFANA_DOWNLOAD_IMAGE
+  - ETCD_IMAGE
   secret:
     name: marketpulse-runtime
     keys:
       token: MARKETPULSE_MOCK_TOKEN
       POSTGRES_PASSWORD: MARKETPULSE_POSTGRES_PASSWORD
       REDIS_PASSWORD: MARKETPULSE_REDIS_PASSWORD
+      ETCD_ROOT_PASSWORD: ETCD_ROOT_PASSWORD
       POSTGRES_USER: MARKETPULSE_POSTGRES_USER
       POSTGRES_DB: MARKETPULSE_POSTGRES_DB
       EMQX_AUTHENTICATION__1__SECRET: MARKETPULSE_MQTT_SIGNING_KEY
@@ -190,6 +195,9 @@ deployment:
   kubernetes:
     postgres_service: sigbot-postgres
     port_forwards:
+    - service: sigbot-etcd
+      port: 12379
+      remote: 2379
     - service: mock-market-api
       port: 18487
       remote: 8080
@@ -250,6 +258,7 @@ deployment:
       port: 15451
       remote: 5432
     services:
+      api: sigbot-server
       postgres: sigbot-postgres
       redis: sigbot-redis
       emqx: sigbot-emqx

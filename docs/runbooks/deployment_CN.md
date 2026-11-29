@@ -53,7 +53,7 @@ kubectl -n sigbot-system rollout status deployment/sigbot-server --timeout=10m
 kubectl -n sigbot-system rollout status deployment/sigbot-controller --timeout=10m
 ```
 
-Redis Cluster 使用 CloudPirates 上游 Chart 与 Redis 官方镜像。初始化依赖上游 post-install Job，因此先让 Helm 完成 Hook，再执行上述 rollout 检查；不要用 `--wait` 让应用就绪阻塞其依赖的初始化 Hook。集群恢复仅更新节点间连接，不重置持久化节点 ID、槽位或数据。
+Redis 使用标准 Bitnami redis-cluster Chart，固定镜像与 Authguard 对齐，Bootstrap 提供已有 Secret。另提供标准 etcd Chart 供 EtcdDiscovery 使用。既有 Redis 部署升级前需显式制定数据/拓扑迁移方案，不得将 Redis 8 数据直接挂到 Redis 7，也不得自动替换卷。
 
 AWS/GCP/Vault 使用 `bootstrap/setup-secret-{aws,gcp,vault}.sh`，共同遵循 `bootstrap/sigbot-secret.env.example` 的 Canonical Payload；可选同步 Kubernetes Secret，不另建 Values 体系。Authguard 独立维护 Payload/Bootstrap，需要时向 Kubernetes Bootstrap 传 `--authguard-secret-file`。不要提交填好的 env 文件。
 
@@ -86,6 +86,5 @@ Prometheus 通过上游 `prometheus.serverFiles.prometheus.yml.scrape_configs` �
 
 API 模板统一放在 `templates/api/`，按 config、bootstrap、storage、workload、network、gateway 分层，YAML 文件统一以 `http-` 或 `a2a-` 开头。Web Deployment、Service、HTTPRoute 分文件；HTTP 与 A2A 使用各自的受保护路由，A2A discovery 保持公开。业务入口仅使用 Envoy Gateway/HTTPRoute，旧 `sigbot.api.ingress` 配置与 Ingress 模板已移除。
 
-Redis 恢复资源是指向 Controller 所有脚本的符号链接，打包进平台 Redis 的 ConfigMap。业务 Redis 使用 CloudPirates Chart/Redis 官方镜像，Authguard 独立使用 Bitnami Redis；这个复用官方 redis-cli 的编排用于全集群地址变化后的恢复，保留节点 ID、槽位与数据，因此保留该必要资源。
 
 Authguard Redis 保持 Bitnami 7.0.14 Debian 11 r3 构建，固定为公开可获取的归档标签 `docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3`，Aliyun 配置也使用完整标签。原 `bitnami/redis-cluster:7.0.14` 短标签不可获取；归档镜像的后续生命周期/安全升级单独处理，本次不更换 Redis 版本或拓扑。

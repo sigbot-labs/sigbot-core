@@ -92,7 +92,7 @@ Strategy Deployment。Workflow Artifact 不得覆盖该策略；策略写入组�
 不支持域名、URL 或 host:port，错误配置在启动时拒绝。保持无需新增外部出站的
 `none` 基线；额外数据来源始终扩展 Datafeed，不能借此给 Python 开放网络能力。
 
-宿主运行时单独保留 kube-system DNS 的 TCP/UDP 53、配置的平台 namespace（`services.platform.api.grpc.namespace`）内且带
+宿主运行时单独保留 kube-system DNS 的 TCP/UDP 53、配置的平台 namespace（`services.platform.api.internal.namespace`）内且带
 `sigbot.io/component=api` 标签的内部 API TCP 端口，以及所选 Worker 的租户中间件和
 明确声明的组件服务端口。Strategy 不继承 Worker 的通用 `egress_cidrs/egress_ports`。
 远端 API 或中间件如不能由上述 selector 匹配，必须由运维配置明确 CIDR；这些宿主通信例外不向

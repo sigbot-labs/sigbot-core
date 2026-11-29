@@ -180,7 +180,7 @@ HTTP and A2A share the same handlers and authorization rules. External MCP is ge
 - A2A API: `src/api/a2a/`; external MCP: [mcpfather integration](api.md#mcp)
 - Business handlers and repositories: `src/core/src/modules/`
 - Worker and tenant-component orchestration: `src/controller/`
-- Helm integration: `deploy/helm/sigbot/charts/middleware/`
+- Helm integration: `deploy/helm/sigbot/charts/`
 
 ### Verified request context
 
@@ -194,11 +194,11 @@ Domain grants additionally check `environment/<env>/<domain>/<id-or-all>`; creat
 
 A Workflow start transaction freezes the graph into `wf_run` and marks it pending for Controller; repeated start reuses the active run. Acceptance is neither deployment completion nor a trading acknowledgement. Raw unscoped reads/deletions fail closed; worker service identity explicitly supplies tenant, environment and principal, without a default all-tenant scan. HTTP exposes `POST /api/v1/workflows/{id}/start?env=dev` and `POST /api/v1/workflows/{id}/stop?env=dev`, returning `202 {"run_id":"..."}`. CRUD cannot overwrite a running workflow.
 
-## Internal gRPC and database ownership
+## Internal HTTP and database ownership
 
-API Server is the target's sole database client. Components use MQTT for asynchronous communication and internal gRPC for synchronous domain operations. `src/api/http/src/internal/` runs inside API Server and reuses Core Handler/Repository; `src/core/src/transport/` owns internal protobuf contracts and transport without SQL; no standalone client SDK is shipped. Datafeed Ingest/Relay are connected; other domains and Datafeed Query still require migration. See the [acceptance gaps](../../../development/handover.md).
+API Server is intended to be the target's sole database client. Components use MQTT for asynchronous communication and HTTP for synchronous domain operations. `src/api/http/src/internal/` reuses Core Handler/Repository on the existing HTTP listener; `src/core/src/transport/` owns the typed HTTP/WebSocket client without SQL or protobuf. No Sigbot business gRPC API or listener remains. Authguard's SDK protocol and OTLP are independent middleware protocols. Datafeed Ingest/Relay are connected; other domains and Datafeed Query still require migration. See the [acceptance gaps](../../../development/handover.md).
 
-`services.platform.api.grpc` defaults to enabled=true, bind_address=127.0.0.1:9092, endpoint=http://127.0.0.1:9092, token_secret=runtime_api_token, timeout_seconds=10. Workloads receive Authguard credentials through Secrets, never the signing key. The service checks the `/internal/datafeed` write identity, tenant/Workflow grants and the Datafeed node in the frozen active Run. Controller injects the cross-Pod endpoint; approved remote-worker egress must include its address/port. Helm uses a separate ClusterIP Service rather than the public HTTP Service/Gateway.
+`services.platform.api.internal` defaults to enabled=true, endpoint=http://127.0.0.1:9000, token_secret=runtime_api_token, timeout_seconds=10. POST `/internal/datafeed` accepts a typed durable event; WebSocket `/internal/datafeed/relay` carries typed delivery frames and broker confirmations. Both require the `/internal/datafeed` write identity, tenant/Workflow grants and the Datafeed node in the frozen active Run. Credentials come from Secrets. Controller injects the API's private HTTP Service endpoint; approved remote-worker egress must include its address/port. These paths have no public Gateway route and use no additional Service or port.
 
 Ingest reuses typed DurableMessage/DatafeedEvent and atomically commits event, delivery identity, checkpoint and Outbox. A bounded bidirectional Relay holds one pending row inside API Server; the component publishes through its own MQTT client, waits for PUBACK and then acknowledges. Disconnect or confirmation timeout rolls back for redelivery. Streams periodically reconnect for authentication and enforce message-size, concurrency and acknowledgement limits. SQL, database credentials and remote transaction handles are not part of this protocol.
 

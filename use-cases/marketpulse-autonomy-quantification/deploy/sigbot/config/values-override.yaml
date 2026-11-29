@@ -6,8 +6,12 @@ authguard:
     deployment:
       replicas: 1
       resources:
-        requests: {cpu: 50m, memory: 64Mi}
-        limits: {cpu: 500m, memory: 256Mi}
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
     ext_authz:
       enabled: true
       gateway:
@@ -32,15 +36,23 @@ authguard:
       replicas: 0
     redis:
       resources:
-        requests: {cpu: 25m, memory: 32Mi}
-        limits: {cpu: 300m, memory: 128Mi}
+        requests:
+          cpu: 25m
+          memory: 32Mi
+        limits:
+          cpu: 300m
+          memory: 128Mi
   postgresql:
     primary:
       persistence:
         enabled: false
       resources:
-        requests: {cpu: 25m, memory: 64Mi}
-        limits: {cpu: 500m, memory: 256Mi}
+        requests:
+          cpu: 25m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
       livenessProbe:
         timeoutSeconds: 5
       readinessProbe:
@@ -60,6 +72,8 @@ middleware:
     enabled: true
     username: marketpulse
   jaeger:
+    enabled: true
+  etcd:
     enabled: true
 secrets:
   existingSecret: marketpulse-runtime
@@ -87,6 +101,11 @@ sigbot:
       limits:
         cpu: 500m
         memory: 256Mi
+    replicaCount: 2
+    discovery:
+      provider: Etcd
+      namespace: sigbot.discovery
+      ttlSeconds: 6
 postgres:
   auth:
     existingSecret: marketpulse-runtime
@@ -101,20 +120,20 @@ postgres:
         cpu: 1000m
         memory: 1Gi
 redis:
-  auth:
-    existingSecret: marketpulse-runtime
-  replicaCount: 3
-  clusterReplicaCount: 0
   persistence:
     enabled: true
     size: 128Mi
-  resources:
-    requests:
-      cpu: 25m
-      memory: 32Mi
-    limits:
-      cpu: 300m
-      memory: 128Mi
+  redis:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 32Mi
+      limits:
+        cpu: 300m
+        memory: 128Mi
+  cluster:
+    nodes: 3
+    replicas: 0
 emqx:
   replicaCount: 1
   envFromSecret: marketpulse-runtime-emqx
@@ -176,3 +195,14 @@ timescaledb:
       - hostssl   all             all                ::1/128            md5
       - hostssl   replication     standby            all                md5
       - hostssl   all             all                all                md5
+etcd:
+  replicaCount: 1
+  persistence:
+    enabled: false
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 192Mi

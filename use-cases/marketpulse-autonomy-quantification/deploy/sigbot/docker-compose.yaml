@@ -30,15 +30,59 @@ services:
       - ../../../../migration/20261031000000/postgres/init.vector.sql:/docker-entrypoint-initdb.d/20-extension.sql:ro
     ports: !override ['127.0.0.1:15451:5432']
   redis:
-    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: redis}
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: redis-0}
     networks: !override [default]
+    hostname: redis
     platform: linux/amd64
     profiles: !reset []
-    image: ${E2E_REDIS_IMAGE:?select the image catalog}
+    image: ${REDIS_IMAGE:?select the image catalog}
+    environment:
+      REDIS_NODES: redis redis-1 redis-2
+      REDIS_CLUSTER_REPLICAS: '0'
+      REDIS_CLUSTER_CREATOR: 'yes'
     ports: !reset []
     volumes: !reset []
     mem_limit: 128m
     cpus: '0.5'
+  redis-1:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: redis-1}
+    networks: !override [default]
+    hostname: redis-1
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${REDIS_IMAGE:?select the image catalog}
+    environment:
+      REDIS_NODES: redis redis-1 redis-2
+      REDIS_CLUSTER_REPLICAS: '0'
+      REDIS_CLUSTER_CREATOR: 'no'
+    ports: !reset []
+    volumes: !reset []
+    mem_limit: 128m
+    cpus: '0.5'
+  redis-2:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: redis-2}
+    networks: !override [default]
+    hostname: redis-2
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${REDIS_IMAGE:?select the image catalog}
+    environment:
+      REDIS_NODES: redis redis-1 redis-2
+      REDIS_CLUSTER_REPLICAS: '0'
+      REDIS_CLUSTER_CREATOR: 'no'
+    ports: !reset []
+    volumes: !reset []
+    mem_limit: 128m
+    cpus: '0.5'
+  etcd:
+    image: ${ETCD_IMAGE:?select the image catalog}
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: etcd}
+    profiles: !reset []
+    networks: !override [default]
+    volumes: !reset []
+    ports: !override ['127.0.0.1:12379:2379']
+    platform: ${ETCD_PLATFORM:-linux/amd64}
+    mem_limit: 192m
   emqx:
     extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: emqx}
     environment: {ERL_AFLAGS: "${E2E_EMQX_ERL_AFLAGS:-}"}
@@ -127,7 +171,7 @@ services:
       SIGBOT__STORAGE__POSTGRES__HOST: postgres
       SIGBOT__MGMT__OTEL__ENABLED: 'true'
       SIGBOT__MGMT__OTEL__ENDPOINT: http://jaeger:4317
-      SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://sigbot-api:9092
+      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://sigbot-api:9000
     ports: !override ['127.0.0.1:${MARKETPULSE_PLATFORM_PORT:-19470}:9000']
     depends_on: !override
       postgres: {condition: service_healthy}
@@ -137,15 +181,18 @@ services:
     mem_limit: 512m
     cpus: '0.5'
   sigbot-controller:
+    deploy: {replicas: 2}
     profiles: [platform]
     extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: controller}
     platform: linux/amd64
     image: ${SIGBOT_IMAGE:?select image catalog}
     env_file: !override ["${MARKETPULSE_PLATFORM_ENV:?initialize the case environment}"]
     environment:
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__REGISTRY__TTL_SECONDS: "6"
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ADVERTISE_ENDPOINT: http://sigbot-controller:9091
       SIGBOT__AUTHGUARD__SERVICE_ENV: ${MARKETPULSE_CONTROLLER_ENV:-e2e-platform}
       SIGBOT__STORAGE__POSTGRES__HOST: postgres
-      SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://sigbot-api:9092
+      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://sigbot-api:9000
       SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__ENABLED: 'true'
       SIGBOT__MGMT__OTEL__ENABLED: 'true'
       SIGBOT__MGMT__OTEL__ENDPOINT: http://jaeger:4317

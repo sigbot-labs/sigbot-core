@@ -8,7 +8,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+sigbot-discovery.workspace = true
 common-context.workspace = true
+metrics = "0.24"
 # Other modules dependencies.
 common-telemetry.workspace = true
 sigbot-types.workspace = true
@@ -51,6 +53,8 @@ k8s-openapi.workspace = true
 bollard.workspace = true
 sha2.workspace = true
 tar.workspace = true
+serde_yaml = "0.9"
+tempfile = "3"
 
 [build-dependencies]
 chrono.workspace = true

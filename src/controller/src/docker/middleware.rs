@@ -2,7 +2,6 @@
 use crate::docker::docker::DockerController;
 use crate::worker::middleware::{MiddlewareKind, MiddlewareTopology};
 use crate::worker::reconciler::WorkerHealth;
-use crate::worker::redis::RedisRuntime;
 use anyhow::ensure;
 use anyhow::Context;
 use anyhow::Result;
@@ -281,6 +280,18 @@ impl<'a> DockerMiddleware<'a> {
                         restarted: false,
                     });
                 }
+                if kind == MiddlewareKind::Redis {
+                    ensure!(
+                        container
+                            .config
+                            .as_ref()
+                            .and_then(|c| c.labels.as_ref())
+                            .and_then(|l| l.get("sigbot.io/redis-layout"))
+                            .map(String::as_str)
+                            == Some("bitnami"),
+                        "existing Redis layout requires an explicit data migration; refusing automatic replacement"
+                    );
+                }
                 self.remove_container(&name, kind).await?;
                 restarted = true;
             }
@@ -393,7 +404,7 @@ impl<'a> DockerMiddleware<'a> {
         let name = self.container_name(kind, index);
         let mut environment = DockerController::runtime_environment(self.target)?;
         self.configure_environment(kind, index, &name, &mut environment)?;
-        let hash = format!(
+        let mut hash = format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(&(
                 self.target.id,
@@ -403,20 +414,29 @@ impl<'a> DockerMiddleware<'a> {
                 &self.target.configuration
             ))?)
         );
+        if kind == MiddlewareKind::Redis {
+            hash = format!(
+                "{:x}",
+                Sha256::digest(format!("{hash}:bitnami-chart-layout-v1:user=1001:0").as_bytes())
+            );
+        }
         let mut labels = self.labels(kind);
         labels.insert("sigbot.io/specification".into(), hash);
-        let command = (kind == MiddlewareKind::Redis).then(RedisRuntime::command);
+        if kind == MiddlewareKind::Redis {
+            labels.insert("sigbot.io/redis-layout".into(), "bitnami".into());
+        }
         Ok(Config {
             image: Some(deployment.image.clone()),
             hostname: Some(name),
             user: match kind {
                 MiddlewareKind::Postgres => Some("1001:1001".into()),
-                MiddlewareKind::Redis | MiddlewareKind::Pgvector => Some("999:999".into()),
+                MiddlewareKind::Redis => Some("1001:0".into()),
+                MiddlewareKind::Pgvector => Some("999:999".into()),
                 MiddlewareKind::Timescaledb => Some("1000:1000".into()),
                 _ => None,
             },
-            entrypoint: command,
-            cmd: (kind == MiddlewareKind::Redis).then(Vec::new),
+            entrypoint: None,
+            cmd: None,
             env: Some(
                 environment
                     .into_iter()
@@ -470,6 +490,7 @@ impl<'a> DockerMiddleware<'a> {
                     ("REDIS_PASSWORD".into(), password.clone()),
                     ("REDISCLI_AUTH".into(), password),
                     ("REDIS_NODES".into(), nodes),
+                    ("REDIS_CLUSTER_DYNAMIC_IPS".into(), "yes".into()),
                 ]);
                 if index == 0 {
                     environment.insert("REDIS_CLUSTER_CREATOR".into(), "yes".into());
@@ -571,7 +592,7 @@ impl<'a> DockerMiddleware<'a> {
 
     const fn mount_path(kind: MiddlewareKind) -> &'static str {
         match kind {
-            MiddlewareKind::Redis => "/data",
+            MiddlewareKind::Redis => "/bitnami/redis/data",
             MiddlewareKind::Postgres => "/bitnami/postgresql",
             MiddlewareKind::Pgvector => "/var/lib/postgresql",
             MiddlewareKind::Timescaledb => "/home/postgres/pgdata/data",
@@ -581,7 +602,9 @@ impl<'a> DockerMiddleware<'a> {
 
     const fn healthcheck(kind: MiddlewareKind) -> &'static str {
         match kind {
-            MiddlewareKind::Redis => RedisRuntime::HEALTHCHECK,
+            MiddlewareKind::Redis => {
+                "REDISCLI_AUTH=$REDIS_PASSWORD redis-cli --raw cluster info | grep -q '^cluster_state:ok'"
+            }
             MiddlewareKind::Postgres | MiddlewareKind::Pgvector | MiddlewareKind::Timescaledb => {
                 "pg_isready -U postgres -d postgres"
             }

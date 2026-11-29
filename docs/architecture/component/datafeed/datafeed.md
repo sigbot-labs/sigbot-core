@@ -55,8 +55,8 @@ UTC is the canonical time basis and decimal parsing must preserve source
 precision.
 
 One normalized event is published once to a normal topic. Evaluator and
-Strategy Runner create distinct subscription groups so each role receives the
-event; replicas within one role may share its group. `$share` is never part of
+Strategy Runner use distinct persistent sessions so each role receives the
+event. Same-role replica sharing and partition ownership are not yet implemented. `$share` is never part of
 the published topic. Delivery semantics belong to [Messager](../../messager/messager.md).
 
 ## Extension Points

@@ -66,6 +66,7 @@ class CaseBootstrap:
             subprocess.run(
                 [str(interpreter), "-m", "playwright", "install", "chromium"],
                 check=True,
+                env={**os.environ, "PLAYWRIGHT_SKIP_BROWSER_GC": "1"},
             )
         # Do not resolve either path: venv/python is commonly a symlink to the
         # system binary, but its path is what activates the virtual environment.
@@ -80,6 +81,7 @@ class CaseBootstrap:
 class CaseRunner:
     scenarios = {
         "infrastructure": "verifier.infra.s00_infrastructure",
+        "controller-discovery": "verifier.controller.s05_discovery",
         "workflow-configuration": "verifier.workflow_configuration.s10_configuration",
         "workflow-start": "verifier.workflow_configuration.s11_start",
         "market-data": "verifier.market_data.s20_ingestion",

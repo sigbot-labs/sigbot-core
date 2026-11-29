@@ -26,6 +26,24 @@
     ]
   },
   {
+    "scenario": "controller-discovery",
+    "number": 5,
+    "checks": [
+      {
+        "name": "redis-discovery",
+        "implementation": "verifier.controller.s05_discovery"
+      },
+      {
+        "name": "etcd-discovery",
+        "implementation": "verifier.controller.s05_discovery"
+      },
+      {
+        "name": "controller-replicas",
+        "implementation": "verifier.controller.s05_discovery"
+      }
+    ]
+  },
+  {
     "scenario": "workflow-configuration",
     "number": 10,
     "checks": [

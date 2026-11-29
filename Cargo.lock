@@ -1382,6 +1382,7 @@ checksum = "de45108900e1f9b9242f7f2e254aa3e2c029c921c258fe9e6b4217eeebd54288"
 dependencies = [
  "axum-core 0.5.2",
  "axum-macros",
+ "base64 0.22.1",
  "bytes",
  "form_urlencoded",
  "futures-util",
@@ -1402,8 +1403,10 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "serde_urlencoded",
+ "sha1",
  "sync_wrapper 1.0.2",
  "tokio",
+ "tokio-tungstenite 0.26.2",
  "tower 0.5.2",
  "tower-layer",
  "tower-service",
@@ -3537,6 +3540,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "etcd-client"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c46b85f82f5189ce66d901425833ee2d94440a571e8071252db5776cc66dea63"
+dependencies = [
+ "http 1.3.1",
+ "prost 0.14.4",
+ "tokio",
+ "tokio-stream",
+ "tonic 0.14.8",
+ "tonic-build",
+ "tonic-prost",
+ "tonic-prost-build",
+ "tower 0.5.2",
+ "tower-service",
+]
+
+[[package]]
 name = "etcetera"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4573,9 +4594,9 @@ checksum = "d231dfb89cfffdbc30e7fc41579ed6066ad03abda9e567ccafae602b97ec5024"
 
 [[package]]
 name = "hermit-abi"
-version = "0.5.0"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbd780fe5cc30f81464441920d82ac8740e2e46b29a6fad543ddd075229ce37e"
+checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "hex"
@@ -4957,7 +4978,7 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
- "windows-registry 0.5.3",
+ "windows-registry",
 ]
 
 [[package]]
@@ -5328,7 +5349,7 @@ version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e04d7f318608d35d4b61ddd75cbdaee86b023ebe2bd5a66ee0915f0bf93095a9"
 dependencies = [
- "hermit-abi 0.5.0",
+ "hermit-abi 0.5.3",
  "libc",
  "windows-sys 0.59.0",
 ]
@@ -8558,9 +8579,9 @@ dependencies = [
 
 [[package]]
 name = "redox_syscall"
-version = "0.5.10"
+version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b8c0c260b63a8219631167be35e6a988e9554dbd323f8bd08439c8ed1302bd1"
+checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -8729,7 +8750,7 @@ dependencies = [
  "wasm-streams 0.4.2",
  "web-sys",
  "webpki-roots 0.26.8",
- "windows-registry 0.4.0",
+ "windows-registry",
 ]
 
 [[package]]
@@ -10106,6 +10127,7 @@ dependencies = [
  "kube",
  "langchain-rust",
  "lazy_static",
+ "metrics",
  "moka",
  "openai",
  "pgvector",
@@ -10115,12 +10137,15 @@ dependencies = [
  "rustls 0.23.28",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2",
  "sigbot-core",
+ "sigbot-discovery",
  "sigbot-types",
  "sigbot-utils",
  "sqlx",
  "tar",
+ "tempfile",
  "thiserror 2.0.12",
  "tokio",
  "tokio-cron-scheduler",
@@ -10168,7 +10193,6 @@ dependencies = [
  "percent-encoding",
  "pgvector",
  "prometheus",
- "prost 0.14.4",
  "redis",
  "regex",
  "reqwest 0.12.15",
@@ -10178,15 +10202,13 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sha2",
+ "sigbot-discovery",
  "sigbot-types",
  "sigbot-utils",
  "sqlx",
  "thiserror 2.0.12",
  "tokio",
- "tokio-stream",
- "tonic 0.14.8",
- "tonic-prost",
- "tonic-prost-build",
+ "tokio-tungstenite 0.26.2",
  "tower 0.5.2",
  "tower-cookies",
  "tower-http 0.5.2",
@@ -10244,6 +10266,22 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "validator",
+]
+
+[[package]]
+name = "sigbot-discovery"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "common-context",
+ "etcd-client",
+ "redis",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "uuid 1.29.0",
 ]
 
 [[package]]
@@ -10337,6 +10375,7 @@ dependencies = [
  "chrono",
  "common-context",
  "common-telemetry",
+ "futures",
  "percent-encoding",
  "reqwest 0.12.15",
  "serde",
@@ -10345,9 +10384,6 @@ dependencies = [
  "sigbot-types",
  "sqlx",
  "tokio",
- "tokio-stream",
- "tokio-util",
- "tonic 0.14.8",
  "tower 0.5.2",
  "tower-http 0.5.2",
  "tracing",
@@ -11763,8 +11799,12 @@ dependencies = [
  "futures-util",
  "log",
  "native-tls",
+ "rustls 0.23.28",
+ "rustls-native-certs 0.8.1",
+ "rustls-pki-types",
  "tokio",
  "tokio-native-tls",
+ "tokio-rustls 0.26.2",
  "tungstenite 0.26.2",
 ]
 
@@ -11777,8 +11817,6 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
- "futures-util",
- "hashbrown 0.14.5",
  "pin-project-lite",
  "slab",
  "tokio",
@@ -12258,6 +12296,8 @@ dependencies = [
  "log",
  "native-tls",
  "rand 0.9.0",
+ "rustls 0.23.28",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.12",
  "utf-8",
@@ -12855,20 +12895,9 @@ version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4286ad90ddb45071efd1a66dfa43eb02dd0dfbae1545ad6cc3c51cf34d7e8ba3"
 dependencies = [
- "windows-result 0.3.4",
+ "windows-result 0.3.3",
  "windows-strings 0.3.1",
  "windows-targets 0.53.5",
-]
-
-[[package]]
-name = "windows-registry"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b8a9ed28765efc97bbc954883f4e6796c33a06546ebafacbabee9696967499e"
-dependencies = [
- "windows-link 0.1.3",
- "windows-result 0.3.4",
- "windows-strings 0.4.2",
 ]
 
 [[package]]
@@ -12882,9 +12911,9 @@ dependencies = [
 
 [[package]]
 name = "windows-result"
-version = "0.3.4"
+version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56f42bd332cc6c8eac5af113fc0c1fd6a8fd2aa08a0119358686e5160d0586c6"
+checksum = "4b895b5356fc36103d0f64dd1e94dfa7ac5633f1c9dd6e80fe9ec4adef69e09d"
 dependencies = [
  "windows-link 0.1.3",
 ]
@@ -12904,15 +12933,6 @@ name = "windows-strings"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87fa48cc5d406560701792be122a10132491cff9d0aeb23583cc2dcafc847319"
-dependencies = [
- "windows-link 0.1.3",
-]
-
-[[package]]
-name = "windows-strings"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56e6c93f3a0c3b36176cb1327a4958a0353d5d166c2a35cb268ace15e91d3b57"
 dependencies = [
  "windows-link 0.1.3",
 ]

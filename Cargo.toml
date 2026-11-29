@@ -15,6 +15,7 @@ members = [
     "src/messager",
     "src/exchange",
     "src/controller",
+    "src/discovery",
     "src/api/a2a",
     "src/api/http",
     "src/component/backtest",
@@ -73,6 +74,7 @@ sigbot-cmd = { path = "src/cmd" }
 sigbot-messager = { path = "src/messager" }
 sigbot-exchange = { path = "src/exchange" }
 sigbot-controller = { path = "src/controller" }
+sigbot-discovery = { path = "src/discovery" }
 sigbot-datafeed = { path = "src/component/datafeed" }
 sigbot-strategy-runner = { path = "src/component/strategy/runner" }
 sigbot-strategy-sdk = { path = "src/component/strategy/sdk" }

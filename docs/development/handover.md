@@ -6,6 +6,15 @@
 
 <a id="acceptance"></a>
 
+## 2026-11-29：HTTP 运行时、标准 Redis 和双 Provider 发现
+
+以下旧节保留当时的执行记录，不代表最新实现。Sigbot 业务 gRPC、protobuf 和独立监听已删除，Datafeed Ingest/Relay 使用同一 HTTP listener 的 POST/WebSocket；鉴权、事务与 broker 确认语义保留。
+自定义 Redis 脚本及所有链接已删除；平台、Authguard、租户 Redis 对齐标准 Bitnami Redis Cluster，Controller 使用同一归档渲染租户资源。另随包提供标准 etcd Chart；Controller 通过共享 IDiscovery 的 RedisDiscovery/EtcdDiscovery 注册、续租、发现和注销。
+
+本轮架构/实现/E2E 审查、最新验证证据和待确认设计集中在 [架构实现与 E2E 审查](architecture-implementation-e2e-review.md)。旧的完整矩阵不作为本轮改动验收证据。
+
+最终 Docker `20261129194514`、Kubernetes `20261129195537` 默认矩阵均为 13/13 PASS，两端合计 74 张真实截图、运行镜像与二进制身份一致；产品浏览器 8/8、工作区 Rust 测试 220 PASS（另 63 ignored）、CI 辅助测试 7 PASS。临时 1 GiB swap 已回收，Docker 已清理，Kubernetes 验收环境保留。矩阵通过不代表已完成 API-only 数据库边界或同一 Run 的 Controller 全程编排闭环，这两项缺口及后续决策详见审查报告。
+
 ## 2026-11-29：API 模块与 Helm 模板收敛
 
 删除独立 `src/api/grpc` crate、workspace/lock 引用，将现有 Datafeed 内部 RPC 的 Provider、处理和测试归到 `sigbot-http` 的 `internal/`，保留实际在用的鉴权、事务和 relay 协议。

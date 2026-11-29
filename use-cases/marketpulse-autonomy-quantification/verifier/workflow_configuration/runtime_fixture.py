@@ -21,7 +21,7 @@ class RuntimeApiFixture:
 
     def environment(self, command):
         variables = {
-            "SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT": "http://127.0.0.1:19481",
+            "SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT": "http://127.0.0.1:19480",
             "SIGBOT__SECRETS__VALUES__RUNTIME_API_TOKEN": self.token(),
         }
         if command == "api":
@@ -30,7 +30,6 @@ class RuntimeApiFixture:
                     self.signing_variable: self.signing_key,
                     "SIGBOT__SERVER__HOST": "0.0.0.0",
                     "SIGBOT__SERVER__PORT": "19480",
-                    "SIGBOT__SERVICES__PLATFORM__API__GRPC__BIND_ADDRESS": "0.0.0.0:19481",
                 }
             )
         return variables

@@ -116,7 +116,7 @@ impl<'a> MiddlewareTopology<'a> {
             .map(|index| {
                 let host = match &self.target.configuration {
                     WorkerConfiguration::Kubernetes { namespace, .. } => {
-                        format!("{name}-{index}.{name}.{namespace}.svc.cluster.local")
+                        format!("{name}-{index}.{name}-headless.{namespace}.svc.cluster.local")
                     }
                     _ => format!("{name}-{index}"),
                 };

@@ -1,7 +1,6 @@
-# Production services; optional middleware profiles are enabled in .env.example.
 x-platform-environment:
   SIGBOT_CFG_PATH: /app/config/sigbot.yaml
-  SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://api:9092
+  SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://api:9000
   SIGBOT__MGMT__HOST: 0.0.0.0
   SIGBOT__MGMT__PORT: '9091'
   SIGBOT__STORAGE__PROVIDER: Postgres
@@ -65,31 +64,6 @@ services:
         required: false
     mem_limit: 256m
     cpus: '0.5'
-  redis:
-    profiles:
-    - redis
-    image: ${PLATFORM_REDIS_IMAGE:-redis:8-alpine}
-    environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
-      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
-    command:
-    - sh
-    - -c
-    - exec redis-server --appendonly yes --requirepass "$${REDIS_PASSWORD}"
-    volumes:
-    - redis-data:/data
-    networks:
-    - default
-    - worker
-    mem_limit: 512m
-    cpus: '0.5'
-    healthcheck:
-      test:
-      - CMD
-      - redis-cli
-      - ping
-      interval: 5s
-      retries: 20
   emqx:
     profiles:
     - emqx
@@ -148,7 +122,7 @@ services:
     env_file: ${SIGBOT_ENV_FILE:-.env}
     environment:
       SIGBOT_CFG_PATH: /app/config/sigbot.yaml
-      SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://api:9092
+      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://api:9000
       SIGBOT__MGMT__HOST: 0.0.0.0
       SIGBOT__MGMT__PORT: '9091'
       SIGBOT__STORAGE__PROVIDER: Postgres
@@ -170,7 +144,6 @@ services:
       SIGBOT__SECRETS__VALUES__MQTT_PASSWORD: ${MQTT_PASSWORD:?required}
       SIGBOT__AUTHGUARD__SERVICE_ENV: ${SIGBOT_SERVICE_ENV:-dev}
       SIGBOT__AUTHGUARD__SERVICE_TENANT_ID: ${SIGBOT_TENANT_ID:-018f0000-0000-7000-8000-000000000001}
-      SIGBOT__SERVICES__PLATFORM__API__GRPC__BIND_ADDRESS: 0.0.0.0:9092
       SIGBOT__SERVER__HOST: 0.0.0.0
       SIGBOT__SERVER__PORT: '9000'
       SIGBOT__SERVICES__COMPONENT__MESSAGER__PROPERTIES__MQTT_CLIENT_ID: sigbot-api-${SIGBOT_TENANT_ID:-1}
@@ -190,7 +163,7 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      redis:
+      redis-0:
         condition: service_healthy
         required: false
     mem_limit: 2g
@@ -208,7 +181,7 @@ services:
     env_file: ${SIGBOT_ENV_FILE:-.env}
     environment:
       SIGBOT_CFG_PATH: /app/config/sigbot.yaml
-      SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://api:9092
+      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://api:9000
       SIGBOT__MGMT__HOST: 0.0.0.0
       SIGBOT__MGMT__PORT: '9091'
       SIGBOT__STORAGE__PROVIDER: Postgres
@@ -239,7 +212,7 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      redis:
+      redis-0:
         condition: service_healthy
         required: false
     mem_limit: 1g
@@ -255,7 +228,7 @@ services:
     env_file: ${SIGBOT_ENV_FILE:-.env}
     environment:
       SIGBOT_CFG_PATH: /app/config/sigbot.yaml
-      SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT: http://api:9092
+      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://api:9000
       SIGBOT__MGMT__HOST: 0.0.0.0
       SIGBOT__MGMT__PORT: '9091'
       SIGBOT__STORAGE__PROVIDER: Postgres
@@ -282,6 +255,13 @@ services:
       SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__ENABLED: 'true'
       SIGBOT__SERVICES__PLATFORM__CONTROLLER__IMAGES__SIGBOT: ${SIGBOT_IMAGE:?select
         images using make docker-up}
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__PROVIDER: ${CONTROLLER_DISCOVERY_PROVIDER:-Redis}
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__REDIS__NODES: ${REDIS_URL:-redis://redis:6379}
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__REDIS__PASSWORD: ${REDIS_PASSWORD:?required}
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ETCD__ENDPOINTS: ${ETCD_ENDPOINT:-http://etcd:2379}
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ETCD__USERNAME: root
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ETCD__PASSWORD: ${ETCD_ROOT_PASSWORD:-}
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ADVERTISE_ENDPOINT: ${CONTROLLER_ADVERTISE_ENDPOINT:-http://controller:9091}
     volumes:
     - /var/run/docker.sock:/var/run/docker.sock
     - ${SIGBOT_ENV_FILE:-./.env}:/run/sigbot/workers/tenant-${SIGBOT_TENANT_ID:-1}-default.env:ro
@@ -408,29 +388,29 @@ services:
     - redis-cluster
     image: ${REDIS_IMAGE:?select images using make docker-up}
     hostname: redis-0
-    user: 999:999
-    entrypoint:
-    - /bin/sh
-    - /etc/sigbot-redis/cluster.sh
-    - serve
+    user: 1001:0
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
       REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
       REDIS_CLUSTER_REPLICAS: '1'
       REDIS_CLUSTER_CREATOR: 'yes'
+      REDIS_CLUSTER_DYNAMIC_IPS: 'yes'
     volumes:
-    - redis-cluster-0:/data
-    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    - redis-cluster-0:/bitnami/redis/data
     networks:
-    - default
-    - worker
+      default:
+        aliases:
+        - redis
+      worker:
+        aliases:
+        - redis
     mem_limit: 256m
     cpus: '0.5'
     healthcheck:
       test:
       - CMD-SHELL
-      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      - REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli --raw cluster info | grep -q '^cluster_state:ok'
       interval: 5s
       retries: 30
   redis-1:
@@ -438,20 +418,16 @@ services:
     - redis-cluster
     image: ${REDIS_IMAGE:?select images using make docker-up}
     hostname: redis-1
-    user: 999:999
-    entrypoint:
-    - /bin/sh
-    - /etc/sigbot-redis/cluster.sh
-    - serve
+    user: 1001:0
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
       REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
       REDIS_CLUSTER_REPLICAS: '1'
       REDIS_CLUSTER_CREATOR: 'no'
+      REDIS_CLUSTER_DYNAMIC_IPS: 'yes'
     volumes:
-    - redis-cluster-1:/data
-    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    - redis-cluster-1:/bitnami/redis/data
     networks:
     - default
     - worker
@@ -460,7 +436,7 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      - REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli --raw cluster info | grep -q '^cluster_state:ok'
       interval: 5s
       retries: 30
   redis-2:
@@ -468,20 +444,16 @@ services:
     - redis-cluster
     image: ${REDIS_IMAGE:?select images using make docker-up}
     hostname: redis-2
-    user: 999:999
-    entrypoint:
-    - /bin/sh
-    - /etc/sigbot-redis/cluster.sh
-    - serve
+    user: 1001:0
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
       REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
       REDIS_CLUSTER_REPLICAS: '1'
       REDIS_CLUSTER_CREATOR: 'no'
+      REDIS_CLUSTER_DYNAMIC_IPS: 'yes'
     volumes:
-    - redis-cluster-2:/data
-    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    - redis-cluster-2:/bitnami/redis/data
     networks:
     - default
     - worker
@@ -490,7 +462,7 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      - REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli --raw cluster info | grep -q '^cluster_state:ok'
       interval: 5s
       retries: 30
   redis-3:
@@ -498,20 +470,16 @@ services:
     - redis-cluster
     image: ${REDIS_IMAGE:?select images using make docker-up}
     hostname: redis-3
-    user: 999:999
-    entrypoint:
-    - /bin/sh
-    - /etc/sigbot-redis/cluster.sh
-    - serve
+    user: 1001:0
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
       REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
       REDIS_CLUSTER_REPLICAS: '1'
       REDIS_CLUSTER_CREATOR: 'no'
+      REDIS_CLUSTER_DYNAMIC_IPS: 'yes'
     volumes:
-    - redis-cluster-3:/data
-    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    - redis-cluster-3:/bitnami/redis/data
     networks:
     - default
     - worker
@@ -520,7 +488,7 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      - REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli --raw cluster info | grep -q '^cluster_state:ok'
       interval: 5s
       retries: 30
   redis-4:
@@ -528,20 +496,16 @@ services:
     - redis-cluster
     image: ${REDIS_IMAGE:?select images using make docker-up}
     hostname: redis-4
-    user: 999:999
-    entrypoint:
-    - /bin/sh
-    - /etc/sigbot-redis/cluster.sh
-    - serve
+    user: 1001:0
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
       REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
       REDIS_CLUSTER_REPLICAS: '1'
       REDIS_CLUSTER_CREATOR: 'no'
+      REDIS_CLUSTER_DYNAMIC_IPS: 'yes'
     volumes:
-    - redis-cluster-4:/data
-    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    - redis-cluster-4:/bitnami/redis/data
     networks:
     - default
     - worker
@@ -550,7 +514,7 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      - REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli --raw cluster info | grep -q '^cluster_state:ok'
       interval: 5s
       retries: 30
   redis-5:
@@ -558,20 +522,16 @@ services:
     - redis-cluster
     image: ${REDIS_IMAGE:?select images using make docker-up}
     hostname: redis-5
-    user: 999:999
-    entrypoint:
-    - /bin/sh
-    - /etc/sigbot-redis/cluster.sh
-    - serve
+    user: 1001:0
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
       REDIS_NODES: redis-0 redis-1 redis-2 redis-3 redis-4 redis-5
       REDIS_CLUSTER_REPLICAS: '1'
       REDIS_CLUSTER_CREATOR: 'no'
+      REDIS_CLUSTER_DYNAMIC_IPS: 'yes'
     volumes:
-    - redis-cluster-5:/data
-    - ./redis-cluster.sh:/etc/sigbot-redis/cluster.sh:ro
+    - redis-cluster-5:/bitnami/redis/data
     networks:
     - default
     - worker
@@ -580,8 +540,31 @@ services:
     healthcheck:
       test:
       - CMD-SHELL
-      - redis-cli --raw cluster info | grep -q '^cluster_state:ok'
+      - REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli --raw cluster info | grep -q '^cluster_state:ok'
       interval: 5s
+      retries: 30
+  etcd:
+    restart: unless-stopped
+    profiles:
+    - etcd
+    image: ${ETCD_IMAGE:?select the image catalog}
+    environment:
+      ETCD_ROOT_PASSWORD: ${ETCD_ROOT_PASSWORD:?required}
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd:2379
+      ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379
+    volumes:
+    - etcd-data:/bitnami/etcd
+    networks:
+    - default
+    - worker
+    mem_limit: 512m
+    cpus: '0.5'
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - etcdctl --user=root:$$ETCD_ROOT_PASSWORD endpoint health
+      interval: 5s
+      timeout: 5s
       retries: 30
 volumes:
   redis-data: {}
@@ -599,6 +582,7 @@ volumes:
   redis-cluster-3: {}
   redis-cluster-4: {}
   redis-cluster-5: {}
+  etcd-data: {}
 networks:
   worker:
     name: ${SIGBOT_WORKER_NETWORK:-sigbot-worker}

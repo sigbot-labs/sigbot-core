@@ -106,14 +106,17 @@ impl WorkerNetworkPolicy {
     }
 
     fn api_egress(plan: &WorkerPlan, egress: &mut Vec<Value>) -> Result<()> {
-        if let Some(endpoint) = plan.environment.get("SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT") {
+        if let Some(endpoint) = plan
+            .environment
+            .get("SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT")
+        {
             let endpoint = url::Url::parse(endpoint)?;
             let port = endpoint
                 .port_or_known_default()
                 .ok_or_else(|| anyhow::anyhow!("internal API port required"))?;
             let namespace = plan
                 .environment
-                .get("SIGBOT__SERVICES__PLATFORM__API__GRPC__NAMESPACE")
+                .get("SIGBOT__SERVICES__PLATFORM__API__INTERNAL__NAMESPACE")
                 .ok_or_else(|| anyhow::anyhow!("internal API namespace required"))?;
             egress.push(json!({
                 "to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":namespace}},

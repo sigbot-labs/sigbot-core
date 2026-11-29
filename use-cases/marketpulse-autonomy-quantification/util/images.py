@@ -25,6 +25,17 @@ class E2EImagesDefinitions:
     platform = "linux/amd64"
 
     @classmethod
+    def platform_for(cls, reference):
+        if reference == os.environ.get("ETCD_IMAGE"):
+            return os.environ.get("ETCD_PLATFORM", cls.platform)
+        if (
+            reference == os.environ.get("SOLANA_IMAGE")
+            and platform.system() == "Darwin"
+        ):
+            return "linux/arm64"
+        return cls.platform
+
+    @classmethod
     def source(cls):
         explicit = os.environ.get("IMAGE_SOURCE")
         if explicit:
@@ -59,11 +70,7 @@ class E2EImagesDefinitions:
             if catalog.source == "aliyun"
             else f"solana:{tag}"
         )
-        images["E2E_REDIS_IMAGE"] = (
-            f"{catalog.mirror_registry}/redis:8-alpine"
-            if catalog.source == "aliyun"
-            else "docker.io/library/redis:8-alpine"
-        )
+        images["E2E_REDIS_IMAGE"] = images["REDIS_IMAGE"]
         images["E2E_REDIS_IMAGE"] = (
             os.environ if overrides is None else overrides
         ).get("E2E_REDIS_IMAGE", images["E2E_REDIS_IMAGE"])
@@ -105,12 +112,7 @@ class E2EImagesDefinitions:
             .resolve()
         )
         for reference in dict.fromkeys(references):
-            expected = (
-                "linux/arm64"
-                if reference == os.environ.get("SOLANA_IMAGE")
-                and platform.system() == "Darwin"
-                else cls.platform
-            )
+            expected = cls.platform_for(reference)
             try:
                 cls.verify_local(process, inspector, reference, expected)
                 continue
@@ -136,7 +138,7 @@ class E2EImagesDefinitions:
                         mirror_repository = mirror_reference.split("@", 1)[0].rsplit(
                             ":", 1
                         )[0]
-                        if "@sha256:" in reference:
+                        if "@sha256:" in reference or "@sha256:" in global_images[key]:
                             source_reference = global_images[key]
                         break
                 output = process.command(
@@ -157,7 +159,7 @@ class E2EImagesDefinitions:
                         *([mirror_repository] if mirror_repository else []),
                     ]
                 )
-                if "@sha256:" in reference:
+                if "@sha256:" in source_reference:
                     metadata = dict(
                         line.split("=", 1)
                         for line in output.splitlines()
@@ -214,6 +216,14 @@ class E2EImagesDefinitions:
     class Catalog:
         mirror_registry = "registry.cn-shenzhen.aliyuncs.com/wl4g"
         external_images = {
+            "ETCD_IMAGE": (
+                "docker.io/bitnamilegacy/etcd:3.6.4-debian-12-r3",
+                "bitnami_etcd:3.6.4-debian-12-r3",
+            ),
+            "ETCD_ARM64_IMAGE": (
+                "docker.io/bitnamilegacy/etcd@sha256:e53bbc476f7bc4b26acfa49fe041314201f6a1492cb69e3646a07635aaee9ec2",
+                "bitnami_etcd-arm64:3.6.4-debian-12-r3",
+            ),
             "GRAFANA_IMAGE": (
                 "docker.io/grafana/grafana:13.3.1-distroless",
                 "grafana_grafana:13.3.1-distroless",
@@ -251,12 +261,12 @@ class E2EImagesDefinitions:
                 "timescale_timescaledb-ha:pg18",
             ),
             "PLATFORM_REDIS_IMAGE": (
-                "docker.io/library/redis:8-alpine",
-                "redis:8-alpine",
+                "docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3",
+                "bitnami_redis-cluster:7.0.14-debian-11-r3",
             ),
             "REDIS_IMAGE": (
-                "docker.io/library/redis:8-alpine",
-                "redis:8-alpine",
+                "docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3",
+                "bitnami_redis-cluster:7.0.14-debian-11-r3",
             ),
             "PGVECTOR_IMAGE": (
                 "docker.io/pgvector/pgvector:pg18",
@@ -319,6 +329,8 @@ class E2EImagesDefinitions:
                     key: f"{self.mirror_registry}/{name}"
                     for key, name in images.items()
                 }
+            if os.environ.get("ETCD_PLATFORM") == "linux/arm64":
+                images["ETCD_IMAGE"] = images["ETCD_ARM64_IMAGE"]
             registry = (
                 self.mirror_registry if self.source == "aliyun" else "ghcr.io/wl4g"
             )
@@ -328,9 +340,9 @@ class E2EImagesDefinitions:
                 MARKETPULSE_CARRIER_REPOSITORY=f"{registry}/sigbot-marketpulse-carrier",
             )
             for service in ("TWITTER", "TRUTHSOCIAL", "OPENAI", "MARKET"):
-                images[f"MARKETPULSE_{service}_IMAGE"] = (
-                    f"{registry}/sigbot-mock-{service.lower()}:{self.version}"
-                )
+                images[
+                    f"MARKETPULSE_{service}_IMAGE"
+                ] = f"{registry}/sigbot-mock-{service.lower()}:{self.version}"
             images.update(
                 MARKETPULSE_POSTGRES_IMAGE=images["POSTGRES_IMAGE"],
                 MARKETPULSE_TIMESCALE_IMAGE=images["TIMESCALE_IMAGE"],
@@ -443,6 +455,7 @@ class E2EImagesDefinitions:
                 "curlImage": self.full_repository(image("GRAFANA_DOWNLOAD_IMAGE")),
             }
             result["redis"] = {"image": image("REDIS_IMAGE")}
+            result["etcd"] = {"image": image("ETCD_IMAGE")}
             result["emqx"] = {"image": self.full_repository(image("EMQX_IMAGE"))}
             result["minio"] = {"image": self.full_repository(image("MINIO_IMAGE"))}
             result["prometheus"] = {

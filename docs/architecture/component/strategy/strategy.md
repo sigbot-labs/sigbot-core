@@ -105,7 +105,7 @@ no extra host egress is needed. External data always belongs to Datafeed; these
 settings never grant network capabilities to Python code.
 
 The host separately retains kube-system DNS on TCP/UDP 53, the internal API TCP
-port for Pods in `services.platform.api.grpc.namespace` labelled `sigbot.io/component=api`, and selected
+port for Pods in `services.platform.api.internal.namespace` labelled `sigbot.io/component=api`, and selected
 worker tenant middleware and declared component service ports. Strategy does not
 inherit generic Worker `egress_cidrs/egress_ports`. Remote API or middleware not matched by these selectors requires explicit operator CIDRs. These host connections expose no
 clients to Python code. Docker egress firewalls remain a host operations concern.

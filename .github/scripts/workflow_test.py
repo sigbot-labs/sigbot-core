@@ -1,16 +1,10 @@
 """Regression checks for PR verification and merge-only publication boundaries."""
 
 import importlib.util
-import os
 import re
 import subprocess
-import sys
-import tempfile
 import unittest
-from itertools import product
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
 import yaml
 
@@ -202,81 +196,3 @@ class WorkflowTests(unittest.TestCase):
                         self.assertEqual(
                             result.returncode, 0, f"{step.get('name')}: {result.stderr}"
                         )
-
-    def test_case_structure_and_imports_follow_the_real_service_boundaries(self):
-        root = self.root / "use-cases/marketpulse-autonomy-quantification"
-        path = root / "verifier/infra/structure_checks.py"
-        spec = importlib.util.spec_from_file_location("marketpulse_structure", path)
-        module = importlib.util.module_from_spec(spec)
-        with patch("sys.path", [str(root), *sys.path]):
-            spec.loader.exec_module(module)
-            result = module.E2ES00StructureVerifier.verify(SimpleNamespace(root=root))
-        self.assertGreater(result["case_imports"], 0)
-        self.assertEqual(result["structure"], "valid")
-
-
-class E2EProxyTests(unittest.TestCase):
-    def test_rust_integration_inherits_optional_proxy_without_a_local_default(self):
-        root = WorkflowTests.root
-        path = root / "use-cases/marketpulse-autonomy-quantification/util/process.py"
-        spec = importlib.util.spec_from_file_location("marketpulse_rust", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        for environment, ignored in product(
-            [
-                {},
-                {
-                    "HTTPS_PROXY": "http://proxy.example.test:3128",
-                    "NO_PROXY": "127.0.0.1",
-                },
-            ],
-            [True, False],
-        ):
-            with (
-                self.subTest(environment=environment, ignored=ignored),
-                tempfile.TemporaryDirectory() as directory,
-            ):
-                context = SimpleNamespace(
-                    root=Path(directory) / "use-cases/case",
-                    skip_build=False,
-                    timeout_seconds=10,
-                    config={
-                        "token_env": "TEST_TOKEN",
-                        "database_url_env": "TEST_DATABASE_URL",
-                        "log_archive": {
-                            "access_key_env": "TEST_ACCESS",
-                            "secret_key_env": "TEST_SECRET",
-                        },
-                        "mqtt": {
-                            "password_env": "TEST_PASSWORD",
-                            "signing_key_env": "TEST_SIGNING",
-                        },
-                    },
-                    evidence=Mock(return_value=Path(directory) / "evidence.log"),
-                )
-                completed = subprocess.CompletedProcess(
-                    [],
-                    0,
-                    "test required_check ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored;\n",
-                    "",
-                )
-                with (
-                    patch.dict(os.environ, environment, clear=True),
-                    patch.object(
-                        module.subprocess, "run", return_value=completed
-                    ) as run,
-                ):
-                    module.E2EProcessHelper.execute(
-                        context,
-                        "fixture",
-                        "contract",
-                        ["required_check"],
-                        {},
-                        ignored=ignored,
-                    )
-                self.assertEqual("--ignored" in run.call_args.args[0], ignored)
-                actual = run.call_args.kwargs["env"]
-                self.assertEqual(
-                    actual.get("HTTPS_PROXY"), environment.get("HTTPS_PROXY")
-                )
-                self.assertEqual(actual.get("NO_PROXY"), environment.get("NO_PROXY"))

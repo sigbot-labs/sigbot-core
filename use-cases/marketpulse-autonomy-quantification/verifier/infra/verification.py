@@ -66,10 +66,13 @@ class DeploymentVerifier:
                     "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
                 }
             )
-        assert {p.name for p in (chart / "templates").iterdir() if p.is_dir()} == {
+        template_domains = {
+            p.name for p in (chart / "templates").iterdir() if p.is_dir()
+        }
+        assert {
             "api",
             "controller",
-        }
+        } <= template_domains
         assert not (chart / "templates/std-api").exists()
         assert not (chart / "templates/a2a-api").exists()
         for template in (chart / "templates/api").rglob("*.yaml"):
@@ -120,7 +123,7 @@ class DeploymentVerifier:
             "upstream_charts": packages,
             "image_sources": ["global", "aliyun"],
             "compose": self.validate_compose(),
-            "application_templates": ["api", "controller"],
+            "application_templates": sorted(template_domains),
             "api_routes": api_routes,
         }
 
@@ -129,28 +132,64 @@ class DeploymentVerifier:
         import yaml
 
         baseline = self.catalog("global", overrides={}).helm_values()
-        gateway = baseline.setdefault("sigbot", {}).setdefault("api", {}).setdefault("gateway", {})
-        gateway.update(enabled=True, create=True, name="sigbot-route-check", className="sigbot-route-check", hostnames=[self.context.config["deployment"]["authguard"]["domain"]])
-        baseline.setdefault("authguard", {}).setdefault("envoy_gateway", {}).setdefault("ext_authz", {}).setdefault("gateway", {})["create"] = False
+        gateway = (
+            baseline.setdefault("sigbot", {})
+            .setdefault("api", {})
+            .setdefault("gateway", {})
+        )
+        gateway.update(
+            enabled=True,
+            create=True,
+            name="sigbot-route-check",
+            className="sigbot-route-check",
+            hostnames=[self.context.config["deployment"]["authguard"]["domain"]],
+        )
+        baseline.setdefault("authguard", {}).setdefault("envoy_gateway", {}).setdefault(
+            "ext_authz", {}
+        ).setdefault("gateway", {})["create"] = False
         checked = []
         for http, a2a in ((True, True), (True, False), (False, True)):
             values = copy.deepcopy(baseline)
             api = values["sigbot"]["api"]
             api["enabled"] = http
             api.setdefault("protocols", {}).setdefault("a2a", {})["enabled"] = a2a
-            rendered = self.command(["helm", "template", "sigbot", str(chart), "--namespace", "sigbot-system", *self.overrides(values)])
+            rendered = self.command(
+                [
+                    "helm",
+                    "template",
+                    "sigbot",
+                    str(chart),
+                    "--namespace",
+                    "sigbot-system",
+                    *self.overrides(values),
+                ]
+            )
             resources = [r for r in yaml.safe_load_all(rendered) if r]
             assert not any(r["kind"] == "Ingress" for r in resources)
-            routes = {r["metadata"]["name"]: r for r in resources if r["kind"] == "HTTPRoute"}
-            for name, enabled, path in (("sigbot-api", http, "/api/"), ("sigbot-a2a", a2a, "/a2a"), ("sigbot-a2a-discovery", a2a, "/.well-known/agent-card.json")):
+            routes = {
+                r["metadata"]["name"]: r for r in resources if r["kind"] == "HTTPRoute"
+            }
+            for name, enabled, path in (
+                ("sigbot-api", http, "/api/"),
+                ("sigbot-a2a", a2a, "/a2a"),
+                ("sigbot-a2a-discovery", a2a, "/.well-known/agent-card.json"),
+            ):
                 assert (name in routes) == enabled, (name, http, a2a)
                 if not enabled:
                     continue
                 route = routes[name]
-                assert [match["path"]["value"] for rule in route["spec"]["rules"] for match in rule["matches"]] == [path]
-                protected = route["metadata"].get("labels", {}).get("authguard.io/protected")
+                assert [
+                    match["path"]["value"]
+                    for rule in route["spec"]["rules"]
+                    for match in rule["matches"]
+                ] == [path]
+                protected = (
+                    route["metadata"].get("labels", {}).get("authguard.io/protected")
+                )
                 assert protected == (None if name.endswith("-discovery") else "true")
-            checked.append({"http": http, "a2a": a2a, "gateway": "Envoy", "ingress": False})
+            checked.append(
+                {"http": http, "a2a": a2a, "gateway": "Envoy", "ingress": False}
+            )
         return checked
 
     @staticmethod
@@ -184,6 +223,22 @@ class DeploymentVerifier:
         assert (
             expected <= deployed
         ), "default Helm must deploy every independent product middleware"
+
+        redis = next(
+            r
+            for r in yaml.safe_load_all(rendered)
+            if r
+            and r.get("kind") == "StatefulSet"
+            and r["metadata"]["name"] == "sigbot-redis"
+        )
+        limits = (
+            redis["spec"]["template"]["spec"]["containers"][0]
+            .get("resources", {})
+            .get("limits", {})
+        )
+        assert limits.get("cpu") and limits.get(
+            "memory"
+        ), "standard Redis chart must receive CPU/memory limits"
 
     def validate_external_middleware(self):
         import yaml
@@ -273,6 +328,7 @@ class DeploymentVerifier:
                 "PGVECTOR_PASSWORD": "render-only",
                 "TIMESCALEDB_PASSWORD": "render-only",
                 "REDIS_PASSWORD": "render-only",
+                "ETCD_ROOT_PASSWORD": "render-only",
                 "MQTT_PASSWORD": "render-only",
                 "MQTT_SIGNING_KEY": "render-only",
                 "MINIO_ACCESS_KEY": "render-only",
@@ -333,7 +389,12 @@ class DeploymentVerifier:
                 "grafana",
                 "timescaledb",
                 "pgvector",
-                "redis",
+                "redis-0",
+                "redis-1",
+                "redis-2",
+                "redis-3",
+                "redis-4",
+                "redis-5",
                 "emqx",
                 "minio",
                 "jaeger",

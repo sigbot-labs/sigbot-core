@@ -10,7 +10,8 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["ws"] }
+futures.workspace = true
 chrono.workspace = true
 common-context.workspace = true
 common-telemetry.workspace = true
@@ -23,9 +24,6 @@ tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tokio.workspace = true
-tokio-stream = { version = "0.1", features = ["net"] }
-tokio-util = { version = "0.7", features = ["rt"] }
-tonic = { version = "0.14", features = ["tls-ring", "tls-native-roots"] }
 url.workspace = true
 uuid.workspace = true
 utoipa.workspace = true

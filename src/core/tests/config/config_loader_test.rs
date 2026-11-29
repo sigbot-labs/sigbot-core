@@ -9,9 +9,9 @@ fn internal_api_requires_bounded_configuration_and_secret_references() {
     api.timeout_seconds = 0;
     assert!(api.validate().is_err());
     api.timeout_seconds = 10;
-    api.endpoint = "http://user:password@api.internal:9092".into();
+    api.endpoint = "http://user:password@api.internal:9000".into();
     assert!(api.validate().is_err());
-    api.endpoint = "http://api.internal:9092".into();
+    api.endpoint = "http://api.internal:9000".into();
     api.token_secret = "plaintext-token!".into();
     assert!(api.validate().is_err());
     assert!(serde_json::from_value::<super::InternalApiProperties>(json!({"unexpected":true})).is_err());

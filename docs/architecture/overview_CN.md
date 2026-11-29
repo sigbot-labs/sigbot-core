@@ -31,8 +31,8 @@ E2E 自行生成 mock 域名、证书及测试用户，真实运行上述内部�
 
 物理图展示平台 Namespace、隔离的远程 Docker/Kubernetes Worker、由 mcpfather 独立
 生成的 MCP 部署，以及私有存储和运维边界。数据库访问目标为仅 API Server 连接
-PostgreSQL/TimescaleDB/pgvector，Controller 和九组件通过内部 gRPC 执行同步领域操作，
-组件间消息通过 MQTT。当前仅 Datafeed ingress/relay 接入 gRPC，其余直连尚待迁移，
+PostgreSQL/TimescaleDB/pgvector，Controller 和九组件通过内部 HTTP 执行同步领域操作，
+组件间消息通过 MQTT。当前仅 Datafeed ingress/relay 接入 HTTP/WebSocket，其余直连尚待迁移，
 详见[首个完整用例审查](../development/handover.md)。
 
 ![Sigbot 物理架构：部署、存储与网络边界](assets/sigbot—physical-architecture.svg)
@@ -186,8 +186,8 @@ Tenant、User、Identity、Membership、Role、Permission、Policy 与逻辑 Nam
 ## 消息不变量
 
 - 发布 Topic 永远不包含 MQTT `$share` 前缀；`$share` 只属于 Subscription Filter。
-- Evaluator 与 Strategy Runner 对同一 Feed 使用不同 Consumer Group。同一组件的
-  Replica 共用一个 Group；不同角色禁止共组，否则双方会瓜分消息而不是各收一份。
+- Evaluator 与 Strategy Runner 使用独立持久会话，分别接收完整 Feed。同角色 Replica
+  的共享消费仍需分区所有权，当前尚未实现；本地命名订阅不等于分布式消费组。
 - 业务事件由 Producer 拥有：Datafeed 拥有 Feed Event，Evaluator 拥有 Evaluation
   Snapshot，Strategy Runner 拥有 Trade Intent，Order 拥有 Execution Fact，Wallet 拥有
   Portfolio Snapshot。Messager 只拥有 Envelope 与投递语义。
@@ -325,7 +325,7 @@ Schema Owner 执行迁移；应用账户仅有 DML，不能有 Schema、Trigger 
 
 ## 部署与 Bootstrap 契约
 
-Helm 的 API 模板统一位于 `templates/api/{config,bootstrap,storage,workload,network,gateway}/`，文件按 `http-*` 与 `a2a-*` 对齐；Controller 保持 `templates/controller/` 分域，九组件由 Controller 动态创建。中间件以标准子依赖归档直接存放在 `charts/`，不设置 Wrapper Chart。普通业务库使用 Bitnami PostgreSQL Chart 及默认镜像；TimescaleDB 使用 Timescale 官方 Chart/镜像；pgvector 使用官方 pgvector 镜像和独立 PostgreSQL Chart 实例。三者具有独立地址、凭据和数据卷，平台和租户均不得隐式合并。Redis Cluster 采用 CloudPirates 上游 Chart 和 Redis 官方镜像；控制器与平台共享恢复程序，调用官方 redis-cli 创建及重新连接集群，禁止通过重置节点 ID、槽位或数据来伪造恢复。扩展初始化分别加载 `migration/20261031000000/postgres/init.timescaledb.sql` 和 `init.vector.sql`；普通业务迁移不安装这两种扩展。ConfigMap 与 Secret 分离，Deployment 带配置校验和。Authguard 默认启用，在平台 Release namespace 中作为独立中间件部署，拥有独立 PostgreSQL/Redis 服务、凭据和 Bootstrap。
+Helm 的 API 模板统一位于 `templates/api/{config,bootstrap,storage,workload,network,gateway}/`，文件按 `http-*` 与 `a2a-*` 对齐；Controller 保持 `templates/controller/` 分域，九组件由 Controller 动态创建。中间件以标准子依赖归档直接存放在 `charts/`，不设置 Wrapper Chart。普通业务库使用 Bitnami PostgreSQL Chart 及默认镜像；TimescaleDB 使用 Timescale 官方 Chart/镜像；pgvector 使用官方 pgvector 镜像和独立 PostgreSQL Chart 实例。三者具有独立地址、凭据和数据卷，平台和租户均不得隐式合并。Redis Cluster 采用标准 Bitnami redis-cluster 8.8.2 Chart，Controller 的租户资源也由该 Chart 渲染，固定 Redis 7.0.14 镜像与 Authguard 对齐。Controller 通过统一 IDiscovery SPI 的 RedisDiscovery/EtcdDiscovery 管理成员与租约；标准 Bitnami etcd 12.0.18 Chart 同样随包提供。自定义 Redis 启动/恢复脚本已删除；既有 Redis 8 数据及拓扑需显式迁移后再更换镜像或卷。扩展初始化分别加载 `migration/20261031000000/postgres/init.timescaledb.sql` 和 `init.vector.sql`；普通业务迁移不安装这两种扩展。ConfigMap 与 Secret 分离，Deployment 带配置校验和。Authguard 默认启用，在平台 Release namespace 中作为独立中间件部署，拥有独立 PostgreSQL/Redis 服务、凭据和 Bootstrap。
 
 `setup-secret-common.sh` 及 Kubernetes/AWS/GCP/Vault 同族脚本校验 `sigbot-secret.env.example` 的唯一 Canonical Payload 后同步目标 Secret，失败必须中止安装。同一 PostgreSQL/Redis 凭据值映射到中间件启动与中央强类型配置，Values 只存引用；Runtime Secret 轮换需递增 `secrets.revision`。平台工作负载启动前通过迁移 InitContainer 应用基线；Controller 按各 Cluster 记录选择 Provider，不设置全局 Docker/Kubernetes 开关。
 

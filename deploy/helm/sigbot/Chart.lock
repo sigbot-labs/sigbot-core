@@ -5,9 +5,9 @@ dependencies:
 - name: postgresql
   repository: oci://registry-1.docker.io/bitnamicharts
   version: 18.8.13
-- name: redis
-  repository: oci://registry-1.docker.io/cloudpirates
-  version: 0.38.2
+- name: redis-cluster
+  repository: oci://registry-1.docker.io/bitnamicharts
+  version: 8.8.2
 - name: emqx
   repository: https://repos.emqx.io/charts
   version: 5.8.9
@@ -29,5 +29,8 @@ dependencies:
 - name: timescaledb-single
   repository: https://charts.timescale.com
   version: 0.33.1
-digest: sha256:b963a5fb905e56a4d711885e045a51c2a18e50dc036ef56a01c63274f7879760
-generated: "2026-11-29T15:21:50.408976+08:00"
+- name: etcd
+  repository: oci://registry-1.docker.io/bitnamicharts
+  version: 12.0.18
+digest: sha256:f1e52bf2269c744dad913271fc17e107cccd61c185814847ef8a7b61aae7216a
+generated: "2026-11-29T23:01:11.708212+08:00"

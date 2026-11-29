@@ -53,7 +53,7 @@ kubectl -n sigbot-system rollout status deployment/sigbot-server --timeout=10m
 kubectl -n sigbot-system rollout status deployment/sigbot-controller --timeout=10m
 ```
 
-Redis Cluster uses the upstream CloudPirates chart and the official Redis image. Let Helm finish its post-install initialization hook before checking application rollouts; `--wait` would otherwise make application readiness block the dependency initialization hook. Recovery reconnects persisted members without resetting their IDs, slots or data.
+Redis uses the standard Bitnami redis-cluster chart and the same pinned image as Authguard. Bootstrap supplies existing Secrets. Controller also vendors the standard etcd chart for EtcdDiscovery. Before upgrading an existing Redis deployment, plan an explicit data/topology migration; do not attach Redis 8 data to Redis 7 or replace volumes automatically.
 
 AWS/GCP/Vault use `bootstrap/setup-secret-{aws,gcp,vault}.sh` with the same canonical payload from `bootstrap/sigbot-secret.env.example`; optional Kubernetes mirroring does not create another values tree. Authguard has its own payload/bootstrap; pass `--authguard-secret-file` to the Kubernetes bootstrap when appropriate. Never commit populated env files.
 
@@ -88,6 +88,5 @@ Use `make e2e-docker` / `make e2e-k8s` for acceptance. Consult the [dated eviden
 
 API templates live under `templates/api/`, split into config, bootstrap, storage, workload, network and gateway layers. YAML filenames start with `http-` or `a2a-`; each Web workload, Service and HTTPRoute is a separate resource file. HTTP and A2A have separate protected routes and A2A discovery remains public. Business ingress uses Envoy Gateway/HTTPRoute exclusively; the legacy `sigbot.api.ingress` values and Ingress template are removed.
 
-The Redis recovery asset is a symlink to the Controller-owned script, packaged into its ConfigMap for platform Redis. Business Redis uses the CloudPirates chart/official Redis image; Authguard uses Bitnami Redis independently. The shared redis-cli orchestration is required for cluster-wide address changes while preserving node IDs, slots and data.
 
 Authguard Redis remains the same Bitnami 7.0.14 Debian 11 r3 build, now pinned to the publicly available `docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3` archive tag. The former short `bitnami/redis-cluster:7.0.14` tag is unavailable; the full tag is also used by the Aliyun profile. This is an archived vendor build, so a future Redis lifecycle/security upgrade is separate from this topology cleanup.

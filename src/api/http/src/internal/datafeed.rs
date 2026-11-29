@@ -1,102 +1,101 @@
-// SPDX-License-Identifier: GPL-3.0-only
-
-use axum::http::Method;
+//! Authenticated runtime HTTP ingestion and WebSocket relay on the existing API listener.
+use axum::{
+    extract::{
+        ws::{Message, WebSocket},
+        State, WebSocketUpgrade,
+    },
+    http::{HeaderMap, Method, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
 use common_telemetry::tracing_context::MessageTrace;
-use serde_json::Value;
-use sigbot_core::context::state::SigbotState;
-use sigbot_core::modules::datafeed::handler::datafeed::DatafeedHandler;
-use sigbot_core::modules::messager::handler::messager::MessagerHandler;
-use sigbot_core::transport::grpc::protocol::{datafeed_server::Datafeed, *};
-use sigbot_types::datafeed::event::{DatafeedEvent, DatafeedPublication};
-use sigbot_types::messager::envelope::{DurableMessage, MessageEnvelope, MessageKind};
-use std::pin::Pin;
-use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::mpsc;
-use tokio_stream::{wrappers::ReceiverStream, Stream};
-use tonic::{Request, Response, Status, Streaming};
+use serde_json::{json, Value};
+use sigbot_core::{
+    context::{identity::RequestIdentity, state::SigbotState},
+    modules::{datafeed::handler::datafeed::DatafeedHandler, messager::handler::messager::MessagerHandler},
+    transport::runtime::{RelayConfirmation, RelayFrame},
+};
+use sigbot_types::{
+    datafeed::event::{DatafeedEvent, DatafeedPublication},
+    messager::envelope::{DurableMessage, MessageEnvelope, MessageKind},
+};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tracing::Instrument;
 
+type Failure = (StatusCode, Json<Value>);
 #[derive(Clone)]
-pub struct DatafeedGrpcApi {
+pub struct DatafeedHttpApi {
     state: Arc<SigbotState>,
-    shutdown: tokio_util::sync::CancellationToken,
     streams: Arc<tokio::sync::Semaphore>,
 }
 
-impl DatafeedGrpcApi {
+impl DatafeedHttpApi {
     pub const AUTH_PATH: &'static str = "/internal/datafeed";
-
-    pub fn new(state: Arc<SigbotState>, shutdown: tokio_util::sync::CancellationToken) -> Self {
-        Self {
-            state,
-            shutdown,
-            streams: Arc::new(tokio::sync::Semaphore::new(16)),
-        }
+    pub fn router(state: SigbotState) -> Router {
+        Router::new()
+            .route(Self::AUTH_PATH, post(Self::ingest))
+            .route("/internal/datafeed/relay", get(Self::relay))
+            .layer(tower_http::trace::TraceLayer::new_for_http().make_span_with(crate::http::AxumHttpApi::request_span))
+            .with_state(Self {
+                state: Arc::new(state),
+                streams: Arc::new(tokio::sync::Semaphore::new(16)),
+            })
     }
-
-    async fn authorize<T>(
-        &self,
-        request: &Request<T>,
-    ) -> Result<sigbot_core::context::identity::RequestIdentity, Status> {
-        let token = request
-            .metadata()
+    fn error(status: StatusCode, message: &str) -> Failure {
+        (status, Json(json!({"message":message})))
+    }
+    fn failure(error: anyhow::Error) -> Failure {
+        tracing::warn!(%error, "runtime Datafeed operation failed");
+        Self::error(StatusCode::SERVICE_UNAVAILABLE, "Datafeed operation could not commit")
+    }
+    async fn authorize(&self, headers: &HeaderMap) -> Result<RequestIdentity, Failure> {
+        let token = headers
             .get("authorization")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .ok_or_else(|| Status::unauthenticated("service credential required"))?;
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .ok_or_else(|| Self::error(StatusCode::UNAUTHORIZED, "service credential required"))?;
         self.state
             .authguard
             .authenticate_bearer(token, &Method::POST, Self::AUTH_PATH)
             .await
-            .map_err(|_| Status::unauthenticated("invalid service credential"))
+            .map_err(|_| Self::error(StatusCode::UNAUTHORIZED, "invalid service credential"))
     }
-
     async fn publication(
         &self,
-        identity: &sigbot_core::context::identity::RequestIdentity,
-        bytes: &[u8],
-    ) -> Result<(DurableMessage<Value>, String), Status> {
-        let message: DurableMessage<Value> =
-            serde_json::from_slice(bytes).map_err(|_| Status::invalid_argument("invalid durable message"))?;
+        identity: &RequestIdentity,
+        message: DurableMessage<Value>,
+    ) -> Result<(DurableMessage<Value>, String), Failure> {
         message
             .validate()
-            .map_err(|_| Status::invalid_argument("invalid message identity"))?;
+            .map_err(|_| Self::error(StatusCode::BAD_REQUEST, "invalid message identity"))?;
         let workflow = message
             .workflow_id
-            .ok_or_else(|| Status::invalid_argument("workflow required"))?;
+            .ok_or_else(|| Self::error(StatusCode::BAD_REQUEST, "workflow required"))?;
         identity
             .require_tenant(message.scope.tenant_id)
             .and_then(|_| identity.require_workflow(&message.scope.env, Some(workflow)))
-            .map_err(|_| Status::permission_denied("workflow scope denied"))?;
+            .map_err(|_| Self::error(StatusCode::FORBIDDEN, "workflow scope denied"))?;
         if message.kind != MessageKind::Event || message.target_node_id.is_some() {
-            return Err(Status::invalid_argument("source event required"));
+            return Err(Self::error(StatusCode::BAD_REQUEST, "source event required"));
         }
         let source = message.payload["source"]
             .as_str()
-            .filter(|source| {
-                !source.is_empty()
-                    && source.len() <= 64
-                    && source
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 64
+                    && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
             })
-            .ok_or_else(|| Status::invalid_argument("source required"))?;
-        let pool = self
-            .state
-            .postgres_pool()
+            .ok_or_else(|| Self::error(StatusCode::BAD_REQUEST, "source required"))?;
+        let pool = self.state.postgres_pool().await.map_err(Self::failure)?;
+        if !DatafeedHandler::authorized_node(&pool, &message.scope, workflow, &message.run_id, message.node_id)
             .await
-            .map_err(|_| Status::unavailable("runtime database unavailable"))?;
-        if !sigbot_core::modules::datafeed::handler::datafeed::DatafeedHandler::authorized_node(
-            &pool,
-            &message.scope,
-            workflow,
-            &message.run_id,
-            message.node_id,
-        )
-        .await
-        .map_err(|_| Status::unavailable("workflow lookup unavailable"))?
+            .map_err(Self::failure)?
         {
-            return Err(Status::permission_denied("active Datafeed node required"));
+            return Err(Self::error(StatusCode::FORBIDDEN, "active Datafeed node required"));
         }
         let producer = format!(
             "datafeed:{}:{}:{}:{}:{source}",
@@ -104,98 +103,23 @@ impl DatafeedGrpcApi {
         );
         Ok((message, producer))
     }
-
-    fn failure(error: anyhow::Error) -> Status {
-        tracing::warn!(%error, "internal Datafeed operation failed");
-        Status::unavailable("datafeed operation could not commit")
-    }
-
-    async fn relay_pending(
-        &self,
-        message: DurableMessage<Value>,
-        producer: String,
-        mut incoming: Streaming<RelayRequest>,
-        sender: mpsc::Sender<Result<RelayResponse, Status>>,
-    ) -> Result<(), Status> {
-        let pool = self.state.postgres_pool().await.map_err(Self::failure)?;
-        let handler = MessagerHandler::new(pool);
-        let started = std::time::Instant::now();
-        loop {
-            if started.elapsed() >= Duration::from_secs(30) || self.shutdown.is_cancelled() {
-                return Ok(());
-            }
-            let mut pending = handler.claim(&producer).await.map_err(Self::failure)?;
-            let frame = if let Some(pending) = pending.as_mut() {
-                let attempt = pending.attempt();
-                let topic = pending.topic().to_owned();
-                let durable = pending.message_mut();
-                // Stable producer ids may retain older runs, all within the authorized Workflow.
-                if durable.scope != message.scope
-                    || durable.workflow_id != message.workflow_id
-                    || durable.node_id != message.node_id
-                {
-                    return Err(Status::permission_denied("outbox owner mismatch"));
-                }
-                if attempt > durable.attempt_no as i32 {
-                    durable.attempt_no = (attempt - 1)
-                        .try_into()
-                        .map_err(|_| Status::internal("invalid stored attempt"))?;
-                    durable
-                        .retry(
-                            MessageTrace::child("datafeed.rpc.retry", &durable.traceparent).traceparent(),
-                            chrono::Utc::now(),
-                        )
-                        .map_err(Self::failure)?;
-                }
-                let envelope = MessageEnvelope::from_durable(durable.clone()).map_err(Self::failure)?;
-                RelayResponse {
-                    topic,
-                    envelope_json: serde_json::to_vec(&envelope)
-                        .map_err(|_| Status::internal("invalid stored message"))?,
-                    idle: false,
-                }
-            } else {
-                RelayResponse {
-                    topic: String::new(),
-                    envelope_json: Vec::new(),
-                    idle: true,
-                }
-            };
-            if sender.send(Ok(frame)).await.is_err() {
-                return Ok(());
-            }
-            let ack = tokio::select! {
-                _ = self.shutdown.cancelled() => return Ok(()),
-                ack = tokio::time::timeout(Duration::from_secs(15), incoming.message()) => ack
-                    .map_err(|_| Status::deadline_exceeded("broker confirmation deadline"))??,
-            };
-            let Some(ack) = ack else {
-                return Ok(());
-            };
-            if !ack.message_json.is_empty() {
-                return Err(Status::invalid_argument("relay identity is immutable"));
-            }
-            if let Some(pending) = pending {
-                pending.complete(ack.delivered).await.map_err(Self::failure)?;
-            }
-        }
-    }
-}
-
-#[tonic::async_trait]
-impl Datafeed for DatafeedGrpcApi {
-    #[tracing::instrument(skip_all, fields(component = "api.grpc.datafeed", operation = "ingest"))]
-    async fn ingest(&self, request: Request<EventRequest>) -> Result<Response<EventResponse>, Status> {
-        let identity = self.authorize(&request).await?;
-        let (message, producer) = self.publication(&identity, &request.into_inner().message_json).await?;
-        let event: DatafeedEvent =
-            serde_json::from_value(message.payload).map_err(|_| Status::invalid_argument("invalid data event"))?;
+    async fn ingest(
+        State(api): State<Self>,
+        headers: HeaderMap,
+        Json(message): Json<DurableMessage<Value>>,
+    ) -> Result<Json<DatafeedEvent>, Failure> {
+        let identity = api.authorize(&headers).await?;
+        let (message, producer) = api.publication(&identity, message).await?;
+        let event: DatafeedEvent = serde_json::from_value(message.payload)
+            .map_err(|_| Self::error(StatusCode::BAD_REQUEST, "invalid data event"))?;
         if event.event_time != message.event_time || event.available_time != message.available_time {
-            return Err(Status::invalid_argument("source timestamps differ from the envelope"));
+            return Err(Self::error(
+                StatusCode::BAD_REQUEST,
+                "source timestamps differ from envelope",
+            ));
         }
-        let pool = self.state.postgres_pool().await.map_err(Self::failure)?;
-        let handler = DatafeedHandler::from_pool(pool);
-        let event = handler
+        let pool = api.state.postgres_pool().await.map_err(Self::failure)?;
+        let event = DatafeedHandler::from_pool(pool)
             .ingest(
                 &DatafeedPublication {
                     scope: &message.scope,
@@ -209,34 +133,90 @@ impl Datafeed for DatafeedGrpcApi {
             )
             .await
             .map_err(Self::failure)?;
-        Ok(Response::new(EventResponse {
-            event_json: serde_json::to_vec(&event).map_err(|_| Status::internal("event serialization failed"))?,
-        }))
+        Ok(Json(event))
     }
-
-    type RelayStream = Pin<Box<dyn Stream<Item = Result<RelayResponse, Status>> + Send>>;
-    #[tracing::instrument(skip_all, fields(component = "api.grpc.datafeed", operation = "relay"))]
-    async fn relay(&self, request: Request<Streaming<RelayRequest>>) -> Result<Response<Self::RelayStream>, Status> {
-        let identity = self.authorize(&request).await?;
-        let permit = self
+    async fn relay(
+        State(api): State<Self>,
+        headers: HeaderMap,
+        upgrade: WebSocketUpgrade,
+    ) -> Result<Response, Failure> {
+        let identity = api.authorize(&headers).await?;
+        let permit = api
             .streams
             .clone()
             .try_acquire_owned()
-            .map_err(|_| Status::resource_exhausted("relay capacity reached"))?;
-        let mut incoming = request.into_inner();
-        let first = tokio::time::timeout(Duration::from_secs(5), incoming.message())
+            .map_err(|_| Self::error(StatusCode::TOO_MANY_REQUESTS, "relay capacity reached"))?;
+        let span = tracing::Span::current();
+        Ok(upgrade
+            .max_message_size(2 * 1024 * 1024)
+            .max_frame_size(2 * 1024 * 1024)
+            .on_upgrade(move |mut socket| {
+                async move {
+                    let _permit = permit;
+                    if let Err(error) = api.relay_pending(&identity, &mut socket).await {
+                        tracing::warn!(%error,"runtime relay ended before confirmation");
+                        let _ = socket.send(Message::Close(None)).await;
+                    }
+                }
+                .instrument(span)
+            })
+            .into_response())
+    }
+    async fn relay_pending(&self, identity: &RequestIdentity, socket: &mut WebSocket) -> anyhow::Result<()> {
+        let first = tokio::time::timeout(Duration::from_secs(5), socket.recv())
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("relay identity required"))??;
+        let Message::Text(first) = first else {
+            anyhow::bail!("relay identity must be JSON text")
+        };
+        let (message, producer) = self
+            .publication(identity, serde_json::from_str(&first)?)
             .await
-            .map_err(|_| Status::deadline_exceeded("relay identity deadline"))??
-            .ok_or_else(|| Status::invalid_argument("relay identity required"))?;
-        let (message, producer) = self.publication(&identity, &first.message_json).await?;
-        let (sender, receiver) = mpsc::channel(1);
-        let service = self.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            if let Err(error) = service.relay_pending(message, producer, incoming, sender.clone()).await {
-                let _ = sender.send(Err(error)).await;
+            .map_err(|error| anyhow::anyhow!("relay identity rejected: {}", error.0))?;
+        let handler = MessagerHandler::new(self.state.postgres_pool().await?);
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(30) {
+            let mut pending = handler.claim(&producer).await?;
+            let frame = if let Some(pending) = pending.as_mut() {
+                let attempt = pending.attempt();
+                let topic = pending.topic().to_owned();
+                let durable = pending.message_mut();
+                anyhow::ensure!(
+                    durable.scope == message.scope
+                        && durable.workflow_id == message.workflow_id
+                        && durable.node_id == message.node_id,
+                    "outbox owner mismatch"
+                );
+                if attempt > durable.attempt_no as i32 {
+                    durable.attempt_no = (attempt - 1).try_into()?;
+                    durable.retry(
+                        MessageTrace::child("datafeed.http.retry", &durable.traceparent).traceparent(),
+                        chrono::Utc::now(),
+                    )?;
+                }
+                RelayFrame {
+                    topic,
+                    envelope: Some(MessageEnvelope::from_durable(durable.clone())?),
+                }
+            } else {
+                RelayFrame {
+                    topic: String::new(),
+                    envelope: None,
+                }
+            };
+            socket
+                .send(Message::Text(serde_json::to_string(&frame)?.into()))
+                .await?;
+            let ack = tokio::time::timeout(Duration::from_secs(15), socket.recv()).await?;
+            let Some(Ok(Message::Text(ack))) = ack else {
+                return Ok(());
+            };
+            let ack: RelayConfirmation = serde_json::from_str(&ack)?;
+            if let Some(pending) = pending {
+                pending.complete(ack.delivered).await?;
             }
-        });
-        Ok(Response::new(Box::pin(ReceiverStream::new(receiver))))
+        }
+        socket.send(Message::Close(None)).await?;
+        Ok(())
     }
 }

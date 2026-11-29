@@ -2,7 +2,6 @@
 use crate::kubernetes::kubernetes::KubernetesController;
 use crate::worker::middleware::{MiddlewareKind, MiddlewareTopology};
 use crate::worker::reconciler::WorkerHealth;
-use crate::worker::redis::RedisRuntime;
 use anyhow::ensure;
 use anyhow::Context;
 use anyhow::Result;
@@ -169,6 +168,11 @@ impl<'a> KubernetesMiddleware<'a> {
     }
 
     async fn apply(&self, kind: MiddlewareKind, deployment: &MiddlewareDeployment) -> Result<WorkerHealth> {
+        if kind == MiddlewareKind::Redis {
+            return super::redis::RedisChart::new(self.client.clone(), self.target, self.labels(kind))
+                .reconcile(deployment)
+                .await;
+        }
         let runtime = KubernetesController::runtime(self.target)?;
         let topology = MiddlewareTopology::new(self.target);
         let name = topology.name(kind);
@@ -205,6 +209,11 @@ impl<'a> KubernetesMiddleware<'a> {
     }
 
     async fn remove(&self, kind: MiddlewareKind) -> Result<WorkerHealth> {
+        if kind == MiddlewareKind::Redis {
+            return super::redis::RedisChart::new(self.client.clone(), self.target, self.labels(kind))
+                .remove()
+                .await;
+        }
         let runtime = KubernetesController::runtime(self.target)?;
         let name = MiddlewareTopology::new(self.target).name(kind);
         let stateful_sets: Api<StatefulSet> = Api::namespaced(self.client.clone(), runtime.namespace);
@@ -232,19 +241,13 @@ impl<'a> KubernetesMiddleware<'a> {
         let runtime = KubernetesController::runtime(self.target)?;
         let name = MiddlewareTopology::new(self.target).name(kind);
         let mut ports = vec![json!({"name":kind.as_str(),"port":kind.port(),"targetPort":kind.as_str()})];
-        if kind == MiddlewareKind::Redis {
-            ports.push(json!({"name":"cluster-bus","port":16379,"targetPort":"cluster-bus"}));
-        } else if kind == MiddlewareKind::Emqx {
+        if kind == MiddlewareKind::Emqx {
             ports.push(json!({"name":"dashboard","port":18083,"targetPort":"dashboard"}));
         }
-        let mut spec = json!({
+        let spec = json!({
             "selector": self.labels(kind),
             "ports": ports
         });
-        if kind == MiddlewareKind::Redis {
-            spec["clusterIP"] = json!("None");
-            spec["publishNotReadyAddresses"] = json!(true);
-        }
         Ok(serde_json::from_value(json!({
             "apiVersion":"v1",
             "kind":"Service",
@@ -259,7 +262,7 @@ impl<'a> KubernetesMiddleware<'a> {
         let name = topology.name(kind);
         let labels = self.labels(kind);
         let mount_path = match kind {
-            MiddlewareKind::Redis => "/data",
+            MiddlewareKind::Redis => unreachable!("standard chart owns Redis storage"),
             MiddlewareKind::Postgres => "/bitnami/postgresql",
             MiddlewareKind::Pgvector => "/var/lib/postgresql",
             MiddlewareKind::Timescaledb => "/home/postgres/pgdata/data",
@@ -289,7 +292,8 @@ impl<'a> KubernetesMiddleware<'a> {
         });
         if let Some(group) = match kind {
             MiddlewareKind::Postgres => Some(1001),
-            MiddlewareKind::Redis | MiddlewareKind::Pgvector => Some(999),
+            MiddlewareKind::Redis => Some(1001),
+            MiddlewareKind::Pgvector => Some(999),
             MiddlewareKind::Timescaledb => Some(1000),
             _ => None,
         } {
@@ -305,7 +309,7 @@ impl<'a> KubernetesMiddleware<'a> {
             "spec":{
                 "serviceName":name,
                 "replicas":(kind.replicas() as i32),
-                "podManagementPolicy":if kind == MiddlewareKind::Redis { "Parallel" } else { "OrderedReady" },
+                "podManagementPolicy":"OrderedReady",
                 "selector":{"matchLabels":labels},
                 "template":{"metadata":{"labels":labels},"spec":pod_spec},
                 "volumeClaimTemplates":[{
@@ -341,34 +345,7 @@ impl<'a> KubernetesMiddleware<'a> {
             environment.push(json!({"name":variable,"valueFrom":{"secretKeyRef":{"name":secret,"key":key}}}));
         }
         match kind {
-            MiddlewareKind::Redis => {
-                let nodes = (0..(kind.replicas() as i32))
-                    .map(|index| format!("{name}-{index}.{name}.{namespace}.svc.cluster.local"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                environment.extend([
-                    json!({"name":"POD_NAME","valueFrom":{"fieldRef":{"fieldPath":"metadata.name"}}}),
-                    json!({"name":"REDISCLI_AUTH","valueFrom":{"secretKeyRef":{"name":secret,"key":"SIGBOT__CACHE__REDIS__PASSWORD"}}}),
-                    json!({"name":"REDIS_NODES","value":nodes}),
-                    json!({"name":"REDIS_CLUSTER_REPLICAS","value":"1"}),
-                    json!({"name":"REDIS_ANNOUNCE_HOSTNAME","value":format!("$(POD_NAME).{name}.{namespace}.svc.cluster.local")}),
-                ]);
-                container["command"] = json!(["/bin/sh", "-ec"]);
-                container["args"] = json!([
-                    format!(
-                        r#"if [ "${{POD_NAME##*-}}" = 0 ]; then export REDIS_CLUSTER_CREATOR=yes; fi;
-{}"#,
-                        RedisRuntime::PROGRAM
-                    ),
-                    "--",
-                    "serve"
-                ]);
-                container["readinessProbe"] = json!({"exec":{"command":["/bin/sh","-ec",RedisRuntime::HEALTHCHECK]},"initialDelaySeconds":5,"periodSeconds":5,"timeoutSeconds":3});
-                container["ports"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"name":"cluster-bus","containerPort":16379}));
-            }
+            MiddlewareKind::Redis => unreachable!("Redis resources come from the standard chart"),
             MiddlewareKind::Postgres => environment.extend([json!({"name":"POSTGRES_DATABASE","value":"postgres"})]),
             MiddlewareKind::Pgvector => environment.extend([
                 json!({"name":"POSTGRES_USER","value":"postgres"}),

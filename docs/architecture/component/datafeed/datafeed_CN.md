@@ -45,9 +45,8 @@ Strategy 与 Evaluator 优先消费规范字段；特定事件类型所需的 Pr
 `raw` 中，因此它是有界兼容边界，尚不是覆盖所有行情/新闻形状的完整类型化 Enum。UTC
 是规范时间基准；Decimal 解析必须保留 Source Precision。
 
-一个规范事件只向普通 Topic 发布一次。Evaluator 与 Strategy Runner 创建不同
-Subscription Group，确保两个角色各收一份；同一角色的 Replica 可以共用本角色
-Group。`$share` 永远不属于 Publish Topic。投递语义由
+一个规范事件只向普通 Topic 发布一次。Evaluator 与 Strategy Runner 使用独立
+持久会话，确保两个角色各收一份；同角色 Replica 的共享消费和分区所有权尚未实现。`$share` 永远不属于 Publish Topic。投递语义由
 [Messager](../../messager/messager_CN.md)拥有。
 
 ## 扩展点

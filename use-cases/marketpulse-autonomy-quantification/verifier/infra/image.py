@@ -60,6 +60,11 @@ class SigbotImage:
             command += ["--build-arg", "BUILD_TAG=" + image.rsplit(":", 1)[-1]]
             command += [
                 "--build-arg",
+                "BUILD_COMMIT_ID="
+                + deployer.command(["git", "rev-parse", "HEAD"]).strip(),
+            ]
+            command += [
+                "--build-arg",
                 "BUILD_JOBS=1",
                 str(self.context.root.parents[1]),
             ]

@@ -2,7 +2,7 @@
 
 [English](controller.md) · [架构总览](../../overview_CN.md)
 
-**状态：** 当前规范和实现边界。物理源码归属 `src/controller/`；平台面只运行一个
+**状态：** 当前规范和实现边界。物理源码归属 `src/controller/`；每个 Controller 进程只运行一个
 `CentralController` Provider，不再保留 Deployer、Factory 或 Standalone 分支。
 
 ## 职责
@@ -70,6 +70,8 @@ Stateful 实例。所有对象带稳定 `worker-target` ownership label。禁用
 `SIGBOT__...` 配置层覆盖。凭据正文仅存在于远程 Kubernetes runtime Secret 或 Docker
 宿主 owner-only env-file；`cluster_info` 只保存 Secret key 引用。
 
+Controller 通过 `src/discovery/` 的统一 `IDiscovery: IProvider` 注册各副本。`RedisDiscovery` 使用真实 Redis Cluster、服务端时间租约和归属校验；`EtcdDiscovery` 使用 etcd lease 与条件事务。心跳续租、失效成员过期，关闭仅注销本进程拥有的注册。`services.platform.controller.discovery` 选择 Provider、namespace、TTL、凭据和通告地址。成员发现不替代 Workflow 数据库锁。标准 Bitnami Redis Cluster/etcd Chart tgz 位于 `deploy/helm/sigbot/charts/`；租户 Redis 同样由标准 Chart 渲染，镜像与 Authguard 对齐，不安装自定义 Redis 入口或恢复脚本。
+
 ## Provider SPI
 
 Worker 连接记录包含 Provider Endpoint/认证引用、Tenant 或可选 Workflow 绑定、Priority、
@@ -114,4 +116,4 @@ Pod 生命周期不能证明其完整真实集群创建/更新/恢复/停止。�
 - Docker/Kubernetes Adapter：`src/controller/src/{docker,kubernetes}/`
 - Worker Handler/Repository：`src/core/src/modules/controller/`
 - Cluster CRUD API：`src/api/http/src/cluster/cluster.rs`
-- Helm 平台面：`deploy/helm/sigbot/templates/{api,controller,middleware,web}/`
+- Helm 平台面：`deploy/helm/sigbot/templates/{api,controller,platform,web}/`

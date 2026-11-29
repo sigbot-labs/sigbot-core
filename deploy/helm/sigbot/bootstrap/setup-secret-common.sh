@@ -71,7 +71,7 @@ validate_env_file() {
 
 validate_secrets() {
   validate_env_file "$SIGBOT_SECRET_FILE"
-  for key in POSTGRES_PASSWORD PGVECTOR_PASSWORD TIMESCALEDB_PASSWORD GRAFANA_ADMIN_USER GRAFANA_ADMIN_PASSWORD REDIS_PASSWORD MQTT_SIGNING_KEY MQTT_PASSWORD MINIO_ACCESS_KEY MINIO_SECRET_KEY; do
+  for key in POSTGRES_PASSWORD PGVECTOR_PASSWORD TIMESCALEDB_PASSWORD GRAFANA_ADMIN_USER GRAFANA_ADMIN_PASSWORD REDIS_PASSWORD ETCD_ROOT_PASSWORD MQTT_SIGNING_KEY MQTT_PASSWORD MINIO_ACCESS_KEY MINIO_SECRET_KEY; do
     grep -q "^${key}=" "$SIGBOT_SECRET_FILE" || die "required key is missing: $key"
   done
   [[ -z "$SIGBOT_WORKER_SECRET_FILE" ]] || validate_env_file "$SIGBOT_WORKER_SECRET_FILE"
@@ -155,7 +155,10 @@ write_values_file() {
 postgres:
   auth: {existingSecret: $SIGBOT_SECRET_NAME}
 redis:
-  auth: {existingSecret: $SIGBOT_SECRET_NAME}
+  existingSecret: $SIGBOT_SECRET_NAME
+etcd:
+  auth:
+    rbac: {existingSecret: $SIGBOT_SECRET_NAME}
 pgvector:
   auth: {existingSecret: $SIGBOT_SECRET_NAME}
 timescaledb:

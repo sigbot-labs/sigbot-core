@@ -36,6 +36,23 @@ impl AxumHttpApi {
         Self { state }
     }
 
+    pub(crate) fn request_span(request: &Request<Body>) -> tracing::Span {
+        let fields = ["traceparent", "tracestate"]
+            .into_iter()
+            .filter_map(|key| {
+                request
+                    .headers()
+                    .get(key)?
+                    .to_str()
+                    .ok()
+                    .map(|value| (key.to_owned(), value.to_owned()))
+            })
+            .collect();
+        common_telemetry::tracing_context::TracingContext::from_w3c(&fields).attach(tracing::info_span!(
+            "http_request", method = %request.method(), path = %request.uri().path()
+        ))
+    }
+
     fn business_routes(&self, additional: Option<Router<SigbotState>>) -> Router<SigbotState> {
         let routes = Router::new()
             .merge(IdentityRouter::routes())
@@ -79,14 +96,15 @@ impl IHttpApi for AxumHttpApi {
         }
         router = router.layer(
             ServiceBuilder::new()
+                .layer(TraceLayer::new_for_http().make_span_with(Self::request_span))
                 .layer(::axum::middleware::from_fn_with_state(
                     self.state.clone(),
                     IdentityRouter::authenticate,
-                ))
-                .layer(TraceLayer::new_for_http().make_span_with(|request: &::axum::http::Request<_>| {
-                    tracing::info_span!("http_request", method = %request.method(), path = %request.uri().path())
-                })),
+                )),
         );
+        if self.state.config.services.platform.api.internal.enabled {
+            router = router.merge(crate::internal::datafeed::DatafeedHttpApi::router(self.state.clone()));
+        }
         if let Some(middleware) = additional_middleware {
             router = router.layer(::axum::middleware::from_fn_with_state(self.state.clone(), middleware));
         }

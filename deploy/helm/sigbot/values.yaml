@@ -10,27 +10,29 @@ global:
   podAnnotations: {}
   podLabels: {}
   authguard:
-    themeConfigMap: '{{ .Release.Name }}-authguard-theme-{{ .Values.global.authguard.themeRevision }}'
+    themeConfigMap: '{{ .Release.Name }}-authguard-theme-{{ .Values.global.authguard.themeRevision
+      }}'
     themeRevision: '3'
   security:
     allowInsecureImages: true
 sigbot:
   extraEnv: []
   sigbot-config: "server:\n  host: 0.0.0.0\n  port: 9000\nmgmt:\n  enabled: true\n\
-    \  host: 0.0.0.0\n  port: 9001\n  health: {liveness_path: /_/livez, readiness_path:\
-    \ /_/healthz}\n  metrics: {enabled: true, path: /metrics}\nlogging: {mode: JSON,\
-    \ level: INFO}\nstorage:\n  provider: Postgres\n  postgres: {host: sigbot-postgres,\
-    \ port: 5432, username: sigbot, password: '', database: sigbot}\ncache:\n  provider:\
-    \ Redis\n  redis: {nodes: [redis://sigbot-redis:6379], password: ''}\nauthguard:\
-    \ {provider: signed_header, oauth: null} # Optional OIDC authority for A2A discovery.\n\
-    services:\n  platform:\n    api:\n      http: {}\n      a2a: {enabled: true, bind_address:\
-    \ 0.0.0.0:9003, public_url: ''}\n    controller:\n      workers: {enabled: true,\
-    \ cpu_millis: 1000, memory_mb: 512, pids_limit: 64}\n  component:\n    messager:\
-    \ {provider: MQTT, properties: {mqtt_timeout: \"30\", mqtt_qos: \"1\", mqtt_clean_start:\
-    \ \"false\"}, secrets: {mqtt_password_secret: mqtt_password}}\n    exchange: {}\n\
-    \    datafeed: {}\n    evaluator: {}\n    strategy: {run_mode: V2}\n    order:\
-    \ {}\n    wallet: {}\n    exporter: {}\n    logger: {}\n    notifier: {}\n   \
-    \ backtest: {}\n"
+    \  host: 0.0.0.0\n  port: 9001\n  health:\n    liveness_path: /_/livez\n    readiness_path:\
+    \ /_/healthz\n  metrics:\n    enabled: true\n    path: /metrics\nlogging:\n  mode:\
+    \ JSON\n  level: INFO\nstorage:\n  provider: Postgres\n  postgres:\n    host:\
+    \ sigbot-postgres\n    port: 5432\n    username: sigbot\n    password: ''\n  \
+    \  database: sigbot\ncache:\n  provider: Redis\n  redis:\n    nodes:\n    - redis://sigbot-redis:6379\n\
+    \    password: ''\nauthguard:\n  provider: signed_header\n  oauth: null\nservices:\n\
+    \  platform:\n    api:\n      http: {}\n      a2a:\n        enabled: true\n  \
+    \      bind_address: 0.0.0.0:9003\n        public_url: ''\n    controller:\n \
+    \     workers:\n        enabled: true\n        cpu_millis: 1000\n        memory_mb:\
+    \ 512\n        pids_limit: 64\n  component:\n    messager:\n      provider: MQTT\n\
+    \      properties:\n        mqtt_timeout: '30'\n        mqtt_qos: '1'\n      \
+    \  mqtt_clean_start: 'false'\n      secrets:\n        mqtt_password_secret: mqtt_password\n\
+    \    exchange: {}\n    datafeed: {}\n    evaluator: {}\n    strategy:\n      run_mode:\
+    \ V2\n    order: {}\n    wallet: {}\n    exporter: {}\n    logger: {}\n    notifier:\
+    \ {}\n    backtest: {}\n"
   image: &id001
     registry: ghcr.io/wl4g
     repository: sigbot
@@ -104,7 +106,7 @@ sigbot:
         memory: 1Gi
     middleware:
       redis:
-        image: docker.io/library/redis:8-alpine
+        image: docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3
         resources:
           cpu_millis: 500
           memory_mb: 512
@@ -133,6 +135,10 @@ sigbot:
           cpu_millis: 1000
           memory_mb: 2048
           storage_gb: 20
+    discovery:
+      provider: Redis
+      namespace: sigbot.discovery
+      ttlSeconds: 30
   web:
     enabled: true
     replicaCount: 1
@@ -177,6 +183,8 @@ middleware:
     enabled: true
     external:
       url: ''
+  etcd:
+    enabled: false
 secrets:
   provider: kubernetes
   existingSecret: sigbot-runtime
@@ -268,48 +276,33 @@ postgres:
         memory: 2Gi
 redis:
   fullnameOverride: sigbot-redis
-  architecture: cluster
-  replicaCount: 6
-  clusterReplicaCount: 1
   image:
     registry: docker.io
-    repository: library/redis
-    tag: 8-alpine
+    repository: bitnamilegacy/redis-cluster
+    tag: 7.0.14-debian-11-r3
     pullPolicy: IfNotPresent
-  auth:
-    enabled: true
-    existingSecret: sigbot-runtime
-    existingSecretPasswordKey: REDIS_PASSWORD
+  existingSecret: sigbot-runtime
+  existingSecretPasswordKey: REDIS_PASSWORD
+  cluster:
+    nodes: 6
+    replicas: 1
   persistence:
     enabled: true
     size: 8Gi
-  resources:
-    requests:
-      cpu: 25m
-      memory: 64Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
-  customScripts:
-    postStart:
-      enabled: true
-      command:
-      - /bin/sh
-      - /etc/sigbot-redis/cluster.sh
-      - recover
-  extraVolumes:
-  - name: sigbot-redis-recovery
-    configMap:
-      name: sigbot-redis-recovery
-  extraVolumeMounts:
-  - name: sigbot-redis-recovery
-    mountPath: /etc/sigbot-redis
-    readOnly: true
-  extraEnvVars:
-  - name: POD_NAMESPACE
-    valueFrom:
-      fieldRef:
-        fieldPath: metadata.namespace
+  redis:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  serviceAccount:
+    create: false
+  volumePermissions:
+    enabled: false
+  metrics:
+    enabled: false
 emqx:
   fullnameOverride: sigbot-emqx
   replicaCount: 1
@@ -1014,3 +1007,25 @@ timescaledb:
   patroni:
     kubernetes:
       leader_label_value: master
+etcd:
+  fullnameOverride: sigbot-etcd
+  replicaCount: 3
+  image:
+    registry: docker.io
+    repository: bitnamilegacy/etcd
+    tag: 3.6.4-debian-12-r3
+  auth:
+    rbac:
+      create: true
+      existingSecret: sigbot-runtime
+      existingSecretPasswordKey: ETCD_ROOT_PASSWORD
+  persistence:
+    enabled: true
+    size: 8Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

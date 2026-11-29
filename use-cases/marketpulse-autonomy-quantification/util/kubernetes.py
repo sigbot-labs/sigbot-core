@@ -141,11 +141,14 @@ class E2EKubernetesDeployer(E2EProcessHelper):
             )
 
         def import_image(self, image):
-            metadata = self.engine.inspect_image(self.deployer, image, self.platform)
+            from util.images import E2EImagesDefinitions
+
+            platform = E2EImagesDefinitions.platform_for(image)
+            metadata = self.engine.inspect_image(self.deployer, image, platform)
             actual = metadata["Os"] + "/" + metadata["Architecture"]
-            if actual != self.platform:
+            if actual != platform:
                 raise RuntimeError(
-                    f"worker image {image} is {actual}; expected {self.platform}"
+                    f"worker image {image} is {actual}; expected {platform}"
                 )
             if self.ctr_command:
                 exporter = self.engine.arguments() + ["save", image]
@@ -155,7 +158,7 @@ class E2EKubernetesDeployer(E2EProcessHelper):
                     "images",
                     "import",
                     "--platform",
-                    self.platform,
+                    platform,
                     "-",
                 ]
                 self.deployer.command(

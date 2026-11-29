@@ -161,13 +161,13 @@ class RuntimeDeployment:
             self.kube.ensure_namespace(namespace, self.kube.owner)
             for spec in selected:
                 spec["environment"][
-                    "SIGBOT__SERVICES__PLATFORM__API__GRPC__NAMESPACE"
+                    "SIGBOT__SERVICES__PLATFORM__API__INTERNAL__NAMESPACE"
                 ] = self.kube.namespace
             if not platform:
                 for spec in selected:
                     spec["environment"][
-                        "SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT"
-                    ] = f"http://{self.group}-api.{self.kube.namespace}.svc.cluster.local:19481"
+                        "SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT"
+                    ] = f"http://{self.group}-api.{self.kube.namespace}.svc.cluster.local:19480"
             records.update(self.prepare_kubernetes_group(selected, namespace, group))
         return records
 
@@ -303,7 +303,6 @@ class RuntimeDeployment:
                         *(
                             [
                                 {"name": "http", "port": 19480, "targetPort": 19480},
-                                {"name": "grpc", "port": 19481, "targetPort": 19481},
                             ]
                             if any(spec["command"] == "api" for spec in specs)
                             else []

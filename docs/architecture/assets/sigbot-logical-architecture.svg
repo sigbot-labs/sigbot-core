@@ -120,7 +120,7 @@ path{stroke-linecap:round;stroke-linejoin:round}
 <text x="40" y="2528" class="note" style="fill:#9bb2ce" font-size="18" >20–26: optional replay, operations and paid-service branches. Shared numbers denote branches of the same step.</text>
 <text x="40" y="2561" class="note" style="fill:#9bb2ce" font-size="17" >RAG: retrieval-augmented generation · LLM: large language model · A2A: Agent-to-Agent · MCP: Model Context Protocol</text>
 <text x="40" y="2587" class="note" style="fill:#9bb2ce" font-size="17" >SDK: software development kit · UI: user interface · API: application programming interface · CRUD: create, read, update, delete</text>
-<text x="40" y="2613" class="note" style="fill:#9bb2ce" font-size="17" >HTTP: Hypertext Transfer Protocol · gRPC: remote procedure call framework · MQTT: Message Queuing Telemetry Transport</text>
+<text x="40" y="2613" class="note" style="fill:#9bb2ce" font-size="17" >HTTP: Hypertext Transfer Protocol · WS: WebSocket · MQTT: Message Queuing Telemetry Transport</text>
 <text x="40" y="2648" class="note" style="fill:#ffcb78" font-size="17" >* Agentvault SDKs and CoinMarketCap are target integrations. RAG corpus validation and production retrieval remain acceptance work.</text>
 <text x="40" y="2674" class="note" style="fill:#9bb2ce" font-size="17" >AI supplies bounded hyperparameters; only Order submits live orders. Wallet books authoritative monetary facts, not placement acknowledgements.</text>
 </svg>

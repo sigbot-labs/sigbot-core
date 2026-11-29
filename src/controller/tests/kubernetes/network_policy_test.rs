@@ -20,7 +20,7 @@ fn strategy_none_ignores_generic_worker_egress_but_keeps_scoped_runtime_connecti
     let strategy = plans.iter_mut().find(|plan| plan.module == "strategy").unwrap();
     strategy.bind_strategy(None).unwrap();
     let mut api = InternalApiProperties::default();
-    api.endpoint = "http://sigbot-internal:9092".into();
+    api.endpoint = "http://sigbot-server:9000".into();
     api.namespace = "e2e-sigbot-system".into();
     strategy.bind_api(&api).unwrap();
     let mut target = Fixture::target();
@@ -53,7 +53,7 @@ fn strategy_none_ignores_generic_worker_egress_but_keeps_scoped_runtime_connecti
         json!({"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"e2e-sigbot-system"}},
             "podSelector":{"matchLabels":{"sigbot.io/component":"api"}}})
     );
-    assert_eq!(egress[2]["ports"], json!([{"protocol":"TCP","port":9092}]));
+    assert_eq!(egress[2]["ports"], json!([{"protocol":"TCP","port":9000}]));
     assert_eq!(
         egress[1]["to"][0]["podSelector"]["matchLabels"]["sigbot.io/worker-target"],
         target.id.to_string()

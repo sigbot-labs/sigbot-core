@@ -73,6 +73,15 @@ class RedisRecovery:
 
     def ready(self, ids):
         while time.monotonic() < self.deadline:
+            for cid in ids:
+                state = json.loads(
+                    self.run(["inspect", "--format", "{{json .State}}", cid])
+                )
+                if state.get("Status") in {"exited", "dead"}:
+                    self.run(["logs", "--tail", "80", cid], cleanup=True)
+                    raise AssertionError(
+                        f"owned Redis recovery node exited ({state.get('ExitCode')}); inspect redis-cluster-recovery.log"
+                    )
             try:
                 if all(
                     "cluster_state:ok" in self.cli(cid, "CLUSTER", "INFO")
@@ -226,6 +235,9 @@ class PlatformRedisRecovery:
             self.resource["metadata"]["annotations"]["meta.helm.sh/release-name"]
             == release
         )
+        self.container = self.resource["spec"]["template"]["spec"]["containers"][0][
+            "name"
+        ]
         self.uid = self.resource["metadata"]["uid"]
         self.replicas = self.resource["spec"]["replicas"]
         self.selector = ",".join(
@@ -253,7 +265,7 @@ class PlatformRedisRecovery:
 
     def cli(self, pod, *arguments):
         return self.deployer.exec(
-            pod, ["redis-cli", "--raw", "-c", *arguments], container="redis"
+            pod, ["redis-cli", "--raw", "-c", *arguments], container=self.container
         ).strip()
 
     def scale(self, count):

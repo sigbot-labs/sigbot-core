@@ -68,7 +68,7 @@ enum DatafeedRelay {
 impl PersistedDatafeedIngestor {
     pub async fn from_properties(properties: &HashMap<String, String>, provider: &str) -> Result<Self> {
         let config = get_config();
-        let api = &config.services.platform.api.grpc;
+        let api = &config.services.platform.api.internal;
         ensure!(
             api.enabled,
             "Datafeed requires the internal API; database fallback is disabled"
@@ -81,7 +81,7 @@ impl PersistedDatafeedIngestor {
         Self::configured(properties, provider, DatafeedPersistence::Api(client))
     }
 
-    /// Explicit repository injection for isolated integration contracts. Runtime startup uses gRPC.
+    /// Explicit repository injection for isolated integration contracts. Runtime startup uses authenticated HTTP/WebSocket.
     pub fn from_repository(
         properties: &HashMap<String, String>,
         provider: &str,

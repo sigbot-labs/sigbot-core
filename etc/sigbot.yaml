@@ -163,11 +163,10 @@ llm:
 services:
   platform:
     api:
-      grpc:
+      internal:
         enabled: true
         namespace: sigbot-system
-        bind_address: 127.0.0.1:9092
-        endpoint: http://127.0.0.1:9092
+        endpoint: http://127.0.0.1:9000
         token_secret: runtime_api_token
         timeout_seconds: 10
       http:
@@ -179,6 +178,13 @@ services:
         auth_enabled: true
         agents: []
     controller:
+      discovery:
+        enabled: true
+        provider: Redis # Redis|Etcd
+        registry: {namespace: sigbot.discovery, ttl_seconds: 30}
+        redis: {nodes: [redis://127.0.0.1:6379]}
+        etcd: {endpoints: [http://127.0.0.1:2379]}
+        advertise_endpoint: http://127.0.0.1:9091
       # e.g: export SIGBOT__SERVICES__PLATFORM__CONTROLLER__CRON="0 * * * * *"
       cron: "0 * * * * *"
       channel_size: 200
@@ -192,7 +198,7 @@ services:
           image: "registry-1.docker.io/bitnami/postgresql:latest"
           resources: { cpu_millis: 1000, memory_mb: 2048, storage_gb: 20 }
         redis:
-          image: "docker.io/library/redis:8-alpine"
+          image: "docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3"
           resources: { cpu_millis: 500, memory_mb: 512, storage_gb: 8 }
         pgvector:
           image: "docker.io/pgvector/pgvector:pg18"

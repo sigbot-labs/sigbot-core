@@ -111,7 +111,7 @@ Create the name of the service account to use
     secretKeyRef: {name: {{ .Values.secrets.existingSecret }}, key: PGVECTOR_PASSWORD}
 - name: SIGBOT__CACHE__REDIS__PASSWORD
   valueFrom:
-    secretKeyRef: {name: {{ default .Values.secrets.existingSecret .Values.redis.auth.existingSecret }}, key: {{ .Values.redis.auth.existingSecretPasswordKey }}}
+    secretKeyRef: {name: {{ default .Values.secrets.existingSecret .Values.redis.existingSecret }}, key: {{ .Values.redis.existingSecretPasswordKey }}}
 {{- range $name := list "TIMESCALEDB_PASSWORD" "MQTT_PASSWORD" "MINIO_ACCESS_KEY" "MINIO_SECRET_KEY" }}
 - name: {{ printf "SIGBOT__SECRETS__VALUES__%s" $name }}
   valueFrom:
@@ -122,8 +122,8 @@ Create the name of the service account to use
 {{/* Non-sensitive Helm overrides for the single typed Sigbot configuration. */}}
 {{- define "sigbot.configEnvironment" -}}
 - {name: SIGBOT_CFG_PATH, value: /etc/sigbot/sigbot.yaml}
-- {name: SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT, value: {{ printf "http://%s-internal.%s.svc.cluster.local:9092" (include "sigbot.fullname" .) .Release.Namespace | quote }}}
-- {name: SIGBOT__SERVICES__PLATFORM__API__GRPC__NAMESPACE, value: {{ .Release.Namespace | quote }}}
+- {name: SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT, value: {{ printf "http://%s-server.%s.svc.cluster.local:%d" (include "sigbot.fullname" .) .Release.Namespace (int .Values.sigbot.api.service.port) | quote }}}
+- {name: SIGBOT__SERVICES__PLATFORM__API__INTERNAL__NAMESPACE, value: {{ .Release.Namespace | quote }}}
 - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__NAMESPACE_PREFIX, value: {{ .Values.sigbot.controller.workerNamespacePrefix | quote }}}
 - {name: SIGBOT__STORAGE__PROVIDER, value: Postgres}
 {{- if .Values.middleware.postgres.enabled }}
@@ -206,7 +206,7 @@ rules:
 {{- if .Values.middleware.redis.enabled -}}
 {{- $name := default (printf "%s-redis" (include "sigbot.fullname" .)) .Values.redis.fullnameOverride -}}
 {{- $nodes := list -}}
-{{- range $index := until (int .Values.redis.replicaCount) -}}
+{{- range $index := until (int .Values.redis.cluster.nodes) -}}
 {{- $nodes = append $nodes (printf "redis://%s-%d.%s-headless.%s.svc.cluster.local:6379" $name $index $name $.Release.Namespace) -}}
 {{- end -}}
 {{- join "," $nodes -}}

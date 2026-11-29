@@ -70,7 +70,7 @@ impl WorkerPlan {
             ("ENABLED", "true".into()),
         ] {
             self.environment
-                .insert(format!("SIGBOT__SERVICES__PLATFORM__API__GRPC__{key}"), value);
+                .insert(format!("SIGBOT__SERVICES__PLATFORM__API__INTERNAL__{key}"), value);
         }
         Ok(())
     }

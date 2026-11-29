@@ -3,7 +3,7 @@
 [中文](controller_CN.md) · [Architecture overview](../../overview.md)
 
 **Status:** Current contract and implementation boundary. Source ownership is
-`src/controller/`. The platform runs one `CentralController` provider; legacy
+`src/controller/`. Each Controller process runs one `CentralController` provider; legacy
 Deployer, Factory, and Standalone branches do not exist.
 
 ## Responsibility
@@ -88,6 +88,8 @@ Messager argument; other endpoints use the central `SIGBOT__...` configuration
 layer. Credential values exist only in a remote Kubernetes runtime Secret or
 an owner-only Docker host env-file. `cluster_info` stores Secret key references.
 
+Controller registers each replica through the shared `IDiscovery: IProvider` contract in `src/discovery/`. `RedisDiscovery` uses a real Redis Cluster with server-time leases and ownership checks; `EtcdDiscovery` uses etcd leases and conditional transactions. Heartbeats renew membership, stale registrations expire, and shutdown deregisters only the owning process. `services.platform.controller.discovery` selects the provider, namespace, TTL, credentials and advertised endpoint. This membership mechanism does not replace workflow database locks. Standard Bitnami Redis Cluster and etcd chart archives are vendored under `deploy/helm/sigbot/charts/`. Tenant Redis uses the same chart and pinned image family as Authguard; no custom Redis entrypoint or recovery script is installed.
+
 ## Provider SPI
 
 Worker connection records include provider-specific endpoint/authentication
@@ -145,4 +147,4 @@ create/update/recover/stop cycle. See [development evidence](../../../developmen
 - Docker/Kubernetes adapters: `src/controller/src/{docker,kubernetes}/`
 - Worker handler/repository: `src/core/src/modules/controller/`
 - Cluster CRUD API: `src/api/http/src/cluster/cluster.rs`
-- Platform Helm: `deploy/helm/sigbot/templates/{api,controller,middleware,web}/`
+- Platform Helm: `deploy/helm/sigbot/templates/{api,controller,platform,web}/`

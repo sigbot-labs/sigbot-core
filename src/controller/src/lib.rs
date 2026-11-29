@@ -23,3 +23,5 @@ pub mod docker;
 pub mod kubernetes;
 pub mod server;
 pub mod worker;
+
+mod presence;

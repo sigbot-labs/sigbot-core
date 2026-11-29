@@ -5,6 +5,7 @@ import os
 
 import yaml
 from util.docker import E2EDockerDeployer
+from util.images import E2EImagesDefinitions
 from verifier.workflow_configuration.runtime_fixture import RuntimeApiFixture
 from verifier.infra.image import SigbotImage
 from verifier.workflow_configuration.runtime import RuntimeConfiguration
@@ -32,6 +33,20 @@ class ApplicationDeployment:
         os.environ["E2E_EMQX_ERL_AFLAGS"] = (
             "+JMsingle true" if architecture in {"arm64", "aarch64"} else ""
         )
+        # Bitnami's etcd bootstrap identifies its temporary server by argv[0].
+        # Rosetta prefixes that process, so run the identical official ARM image
+        # on ARM nodes instead of patching startup scripts or disabling RBAC.
+        default_etcd = E2EImagesDefinitions.catalog(overrides={}).environment()[
+            "ETCD_IMAGE"
+        ]
+        os.environ.setdefault(
+            "ETCD_PLATFORM",
+            "linux/arm64" if architecture in {"arm64", "aarch64"} else "linux/amd64",
+        )
+        if os.environ["ETCD_IMAGE"] == default_etcd:
+            os.environ["ETCD_IMAGE"] = E2EImagesDefinitions.catalog(
+                overrides={}
+            ).environment()["ETCD_IMAGE"]
         environment = {
             "POSTGRES_PASSWORD": os.environ["MARKETPULSE_POSTGRES_PASSWORD"],
             "POSTGRES_ADMIN_PASSWORD": os.environ[
@@ -45,6 +60,8 @@ class ApplicationDeployment:
             "MQTT_PASSWORD": os.environ[context.config["mqtt"]["password_env"]],
             "MQTT_SIGNING_KEY": os.environ["MARKETPULSE_MQTT_SIGNING_KEY"],
             "MINIO_ACCESS_KEY": os.environ["MARKETPULSE_MINIO_ACCESS_KEY"],
+            "ETCD_ROOT_PASSWORD": os.environ["ETCD_ROOT_PASSWORD"],
+            "ETCD_PLATFORM": os.environ["ETCD_PLATFORM"],
             "MINIO_SECRET_KEY": os.environ["MARKETPULSE_MINIO_SECRET_KEY"],
             "SIGBOT_SERVICE_ENV": context.config["scope"]["env"],
             "SIGBOT_TENANT_ID": context.config["scope"]["tenant_id"],
@@ -75,9 +92,9 @@ class ApplicationDeployment:
         baseline["services"]["platform"]["controller"].setdefault("workers", {})[
             "enabled"
         ] = True
-        baseline["services"]["platform"]["api"]["grpc"]["namespace"] = context.config[
-            "deployment"
-        ]["namespace"]
+        baseline["services"]["platform"]["api"]["internal"][
+            "namespace"
+        ] = context.config["deployment"]["namespace"]
         baseline["services"]["platform"]["controller"]["workers"][
             "namespace_prefix"
         ] = context.config["deployment"]["tenant_namespace_prefix"]
@@ -114,6 +131,9 @@ class ApplicationDeployment:
                 + "\n"
             )
         values = {
+            "secrets": {"existingSecret": name},
+            "redis": {"existingSecret": name},
+            "etcd": {"auth": {"rbac": {"existingSecret": name}}},
             "sigbot": {
                 "sigbot-config": yaml.safe_dump(baseline),
                 "controller": {
@@ -127,7 +147,7 @@ class ApplicationDeployment:
                     for key in variables
                     if context.deployer != "kubernetes" or key != api.signing_variable
                 ],
-            }
+            },
         }
         (root / ".runtime/sigbot-values.yaml").write_text(
             yaml.safe_dump(values, sort_keys=False)
@@ -173,6 +193,7 @@ class ApplicationDeployment:
             "PGVECTOR_PASSWORD",
             "TIMESCALEDB_PASSWORD",
             "REDIS_PASSWORD",
+            "ETCD_ROOT_PASSWORD",
             "MQTT_SIGNING_KEY",
             "MQTT_PASSWORD",
             "MINIO_ACCESS_KEY",

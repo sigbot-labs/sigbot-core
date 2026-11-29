@@ -13,14 +13,41 @@ impl ControllerServer {
         let config = get_config();
         let state = Arc::new(SigbotState::new(&config).await);
         let context = ApplicationContext::global();
+        let settings = config.services.platform.controller.discovery.clone();
+        settings.validate().expect("invalid controller discovery configuration");
+        context
+            .register_if_absent::<dyn sigbot_discovery::IDiscovery, _>("controller-discovery", move || {
+                let settings = settings.clone();
+                async move {
+                    let registry: Arc<dyn sigbot_discovery::IDiscovery> = match settings.provider {
+                        sigbot_discovery::DiscoveryProvider::Redis => {
+                            Arc::new(sigbot_discovery::discovery::redis::RedisDiscovery::new(
+                                &settings.redis,
+                                settings.registry,
+                            )?)
+                        }
+                        sigbot_discovery::DiscoveryProvider::Etcd => Arc::new(
+                            sigbot_discovery::discovery::etcd::EtcdDiscovery::new(settings.etcd, settings.registry)?,
+                        ),
+                    };
+                    Ok(registry)
+                }
+            })
+            .expect("discovery provider registration failed");
+        let discovery = context
+            .get::<dyn sigbot_discovery::IDiscovery>("controller-discovery")
+            .await
+            .expect("controller discovery unavailable");
         context
             .register_if_absent::<dyn IController, _>("controller", move || {
                 let state = state.clone();
+                let discovery = discovery.clone();
                 async move {
                     let settings = &state.config.services.platform.controller;
                     let cron = Some(settings.inner.cron.clone());
                     let channels = Some(settings.inner.channel_size);
-                    let controller: Arc<dyn IController> = CentralController::new(cron, channels, state);
+                    let controller: Arc<dyn IController> =
+                        CentralController::new(cron, channels, state, discovery.clone());
                     Ok(controller)
                 }
             })

@@ -4,7 +4,6 @@ use authguard_adapter_rust::{
     sign_access_context, AccessContext, AccessContextInput, HeaderAccessContextResolver, ACCESS_CONTEXT_HEADER,
 };
 use chrono::Utc;
-use common_context::IProvider;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use sigbot_core::transport::{IRuntimeApi, RuntimeApiClient};
@@ -13,7 +12,6 @@ use sigbot_core::{
     context::{authguard::AuthguardProvider, state::SigbotState},
 };
 use sigbot_http::http::{AxumHttpApi, IHttpApi};
-use sigbot_http::internal::server::{IInternalApi, TonicInternalApi};
 use sigbot_types::{
     datafeed::event::DatafeedEvent,
     messager::{
@@ -43,19 +41,23 @@ async fn invalid_workload_credentials_are_rejected_without_database_access() -> 
         config.authguard.clone(),
         Arc::new(HeaderAccessContextResolver::new(Fixture::KEY)?),
     ));
-    let api = TonicInternalApi::bind(Arc::new(state), "127.0.0.1:0").await?;
-    let mut client = sigbot_core::transport::grpc::protocol::datafeed_client::DatafeedClient::connect(format!(
-        "http://{}",
-        api.address()
-    ))
-    .await?;
-    let result = client
-        .ingest(sigbot_core::transport::grpc::protocol::EventRequest {
-            message_json: b"{}".to_vec(),
-        })
-        .await;
-    assert_eq!(result.unwrap_err().code(), tonic::Code::Unauthenticated);
-    api.close().await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = tokio::spawn(async move {
+        axum::serve(listener, AxumHttpApi::new(state).router(None, None))
+            .await
+            .unwrap()
+    });
+    let now = Utc::now();
+    let body = json!({"version":2,"scope":{"env":"dev","tenant_id":Uuid::now_v7()},"workflow_id":Uuid::now_v7(),"account_id":null,"node_id":1,"target_node_id":null,"run_id":Uuid::now_v7(),"seq":0,"attempt_no":0,"kind":MessageKind::Event,"event_time":now,"available_time":now,"produced_at":now,"traceparent":"00-11111111111111111111111111111111-2222222222222222-01","payload":{"source":"binance"}});
+    let response = Client::new()
+        .post(format!("http://{address}/internal/datafeed"))
+        .json(&body)
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    server.abort();
+    let _ = server.await;
     Ok(())
 }
 
@@ -120,8 +122,8 @@ impl Fixture {
 }
 
 #[tokio::test]
-#[ignore = "requires isolated migrated MARKETPULSE_DATABASE_URL; actual HTTP, gRPC and PostgreSQL"]
-async fn http_configuration_and_grpc_ingestion_preserve_transactions() -> anyhow::Result<()> {
+#[ignore = "requires isolated migrated MARKETPULSE_DATABASE_URL; actual HTTP/WebSocket and PostgreSQL"]
+async fn http_configuration_and_ingestion_preserve_transactions() -> anyhow::Result<()> {
     let mut properties = AppConfigProperties::default();
     properties.storage.postgres.inner.url = Some(std::env::var("MARKETPULSE_DATABASE_URL")?);
     properties.storage.postgres.inner.schema = "public".into();
@@ -132,7 +134,6 @@ async fn http_configuration_and_grpc_ingestion_preserve_transactions() -> anyhow
         Arc::new(HeaderAccessContextResolver::new(Fixture::KEY)?),
     ));
     let pool = state.postgres_pool().await?;
-    let grpc = TonicInternalApi::bind(Arc::new(state.clone()), "127.0.0.1:0").await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let fixture = Fixture {
         endpoint: format!("http://{}", listener.local_addr()?),
@@ -215,7 +216,7 @@ async fn http_configuration_and_grpc_ingestion_preserve_transactions() -> anyhow
         traceparent: "00-11111111111111111111111111111111-2222222222222222-01".into(),
         payload: event,
     };
-    let endpoint = format!("http://{}", grpc.address());
+    let endpoint = fixture.endpoint.clone();
     let rpc = RuntimeApiClient::new(
         &endpoint,
         &fixture.token("/internal/datafeed", Method::POST, fixture.tenant),
@@ -235,10 +236,11 @@ async fn http_configuration_and_grpc_ingestion_preserve_transactions() -> anyhow
             .ingest(&message)
             .await
             .unwrap_err()
-            .downcast_ref::<tonic::Status>()
+            .downcast_ref::<reqwest::Error>()
             .unwrap()
-            .code(),
-        tonic::Code::Unauthenticated
+            .status()
+            .unwrap(),
+        StatusCode::UNAUTHORIZED
     );
     let other = RuntimeApiClient::new(
         &endpoint,
@@ -250,10 +252,11 @@ async fn http_configuration_and_grpc_ingestion_preserve_transactions() -> anyhow
             .ingest(&message)
             .await
             .unwrap_err()
-            .downcast_ref::<tonic::Status>()
+            .downcast_ref::<reqwest::Error>()
             .unwrap()
-            .code(),
-        tonic::Code::PermissionDenied
+            .status()
+            .unwrap(),
+        StatusCode::FORBIDDEN
     );
     let mut forged = message.clone();
     forged.node_id = 2;
@@ -261,10 +264,11 @@ async fn http_configuration_and_grpc_ingestion_preserve_transactions() -> anyhow
         rpc.ingest(&forged)
             .await
             .unwrap_err()
-            .downcast_ref::<tonic::Status>()
+            .downcast_ref::<reqwest::Error>()
             .unwrap()
-            .code(),
-        tonic::Code::PermissionDenied
+            .status()
+            .unwrap(),
+        StatusCode::FORBIDDEN
     );
 
     let relay_identity = message.clone().map_payload(|_| json!({"source":"binance"}));
@@ -309,7 +313,6 @@ async fn http_configuration_and_grpc_ingestion_preserve_transactions() -> anyhow
         .fetch_one(&pool)
         .await?;
     assert_eq!(status, "STOPPING");
-    grpc.close().await?;
     server.abort();
     let _ = server.await;
     Ok(())

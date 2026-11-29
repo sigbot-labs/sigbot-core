@@ -95,7 +95,7 @@ impl WorkerReconciler {
             let topology = MiddlewareTopology::new(&claim.worker);
             for plan in &mut deployment.workers {
                 topology.bind(plan)?;
-                plan.bind_api(&self.state.config.services.platform.api.grpc)?;
+                plan.bind_api(&self.state.config.services.platform.api.internal)?;
                 plan.bind_strategy(self.state.config.services.component.strategy.as_ref())?;
             }
         }

@@ -476,7 +476,8 @@ impl AppConfig {
 
     pub fn validate(self) -> Result<AppConfig, anyhow::Error> {
         self.inner.validate()?;
-        self.services.platform.api.grpc.validate()?;
+        self.services.platform.api.internal.validate()?;
+        self.services.platform.controller.discovery.validate()?;
         self.services
             .platform
             .controller
@@ -624,6 +625,8 @@ impl ConfigLoader {
         }
         for (path, empty_allowed) in [
             ("/cache/redis/nodes", false),
+            ("/services/platform/controller/discovery/redis/nodes", false),
+            ("/services/platform/controller/discovery/etcd/endpoints", false),
             ("/authguard/oauth/scopes", true),
             ("/services/component/strategy/policy/network/allowed", true),
             ("/services/component/strategy/policy/network/denied", true),

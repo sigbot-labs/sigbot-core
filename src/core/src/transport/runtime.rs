@@ -1,15 +1,27 @@
-// SPDX-License-Identifier: GPL-3.0-only
-
-use super::grpc::{protocol::*, GrpcTransport};
+//! Typed runtime HTTP requests and delivery acknowledgements; no protobuf or business gRPC API.
+use super::http::HttpTransport;
 use anyhow::Result;
 use async_trait::async_trait;
 use common_context::IProvider;
+use futures::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sigbot_types::datafeed::event::DatafeedEvent;
-use sigbot_types::messager::envelope::DurableMessage;
-use std::future::Future;
-use std::time::Duration;
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
+use sigbot_types::messager::envelope::{DurableMessage, MessageEnvelope};
+use std::{future::Future, time::Duration};
+use tokio_tungstenite::tungstenite::Message;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RelayFrame {
+    pub topic: String,
+    pub envelope: Option<MessageEnvelope<Value>>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RelayConfirmation {
+    pub delivered: bool,
+}
 
 #[async_trait]
 pub trait IRuntimeApi: IProvider {
@@ -18,25 +30,19 @@ pub trait IRuntimeApi: IProvider {
 
 #[derive(Clone)]
 pub struct RuntimeApiClient {
-    transport: GrpcTransport,
+    transport: HttpTransport,
 }
 
 impl RuntimeApiClient {
     pub fn new(endpoint: &str, token: &str, timeout: Duration) -> Result<Self> {
         Ok(Self {
-            transport: GrpcTransport::new(endpoint, token, timeout)?,
+            transport: HttpTransport::new(endpoint, token, timeout)?,
         })
-    }
-
-    fn client(&self) -> datafeed_client::DatafeedClient<tonic::transport::Channel> {
-        datafeed_client::DatafeedClient::new(self.transport.channel.clone())
-            .max_decoding_message_size(2 * 1024 * 1024)
-            .max_encoding_message_size(2 * 1024 * 1024)
     }
 
     pub async fn relay<F, Fut>(
         &self,
-        identity: &DurableMessage<serde_json::Value>,
+        identity: &DurableMessage<Value>,
         publish: F,
         ready: impl Fn(bool) + Send,
     ) -> Result<()>
@@ -45,50 +51,67 @@ impl RuntimeApiClient {
         Fut: Future<Output = Result<()>> + Send,
     {
         ready(false);
-        let (sender, receiver) = mpsc::channel(1);
-        sender
-            .send(RelayRequest {
-                message_json: serde_json::to_vec(identity)?,
-                delivered: false,
-            })
+        let mut request = self.transport.websocket("/internal/datafeed/relay")?;
+        request
+            .headers_mut()
+            .insert("traceparent", identity.traceparent.parse()?);
+        let (mut socket, _) =
+            tokio::time::timeout(self.transport.timeout, tokio_tungstenite::connect_async(request)).await??;
+        socket
+            .send(Message::Text(serde_json::to_string(identity)?.into()))
             .await?;
-        let mut stream = self
-            .client()
-            .relay(self.transport.request(ReceiverStream::new(receiver)))
-            .await?
-            .into_inner();
-        ready(true);
-        while let Some(frame) = tokio::time::timeout(self.transport.timeout, stream.message()).await?? {
-            let delivered = if frame.idle {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                false
-            } else {
-                publish(frame.topic, String::from_utf8(frame.envelope_json)?).await?;
-                true
-            };
-            sender
-                .send(RelayRequest {
-                    message_json: Vec::new(),
-                    delivered,
-                })
-                .await?;
+        let mut confirmed = false;
+        let result: Result<()> = async {
+            while let Some(message) = tokio::time::timeout(self.transport.timeout, socket.next()).await? {
+                let message = message?;
+                match message {
+                    Message::Text(text) => {
+                        let frame: RelayFrame = serde_json::from_str(&text)?;
+                        if !confirmed {
+                            ready(true);
+                            confirmed = true;
+                        }
+                        let delivered = if let Some(envelope) = frame.envelope {
+                            publish(frame.topic, serde_json::to_string(&envelope)?).await?;
+                            true
+                        } else {
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                            false
+                        };
+                        socket
+                            .send(Message::Text(
+                                serde_json::to_string(&RelayConfirmation { delivered })?.into(),
+                            ))
+                            .await?;
+                    }
+                    Message::Ping(bytes) => socket.send(Message::Pong(bytes)).await?,
+                    Message::Close(_) => break,
+                    _ => anyhow::bail!("unexpected runtime relay frame"),
+                }
+            }
+            Ok(())
         }
-        Ok(())
+        .await;
+        ready(false);
+        result
     }
 }
 
 #[async_trait]
 impl IRuntimeApi for RuntimeApiClient {
     async fn ingest(&self, message: &DurableMessage<DatafeedEvent>) -> Result<DatafeedEvent> {
-        let mut request = self.transport.request(EventRequest {
-            message_json: serde_json::to_vec(message)?,
-        });
-        request.set_timeout(self.transport.timeout);
-        let response = self.client().ingest(request).await?.into_inner();
-        Ok(serde_json::from_slice(&response.event_json)?)
+        Ok(self
+            .transport
+            .post("/internal/datafeed")?
+            .header("traceparent", &message.traceparent)
+            .json(message)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
 }
-
 #[async_trait]
 impl IProvider for RuntimeApiClient {
     async fn close(&self) -> Result<()> {

@@ -40,7 +40,9 @@ class E2EDockerDeployer(E2EProcessHelper):
             return (
                 "orbstack"
                 if context == "orbstack"
-                else "colima" if context.startswith("colima") else "docker"
+                else "colima"
+                if context.startswith("colima")
+                else "docker"
             )
 
         def arguments(self, preserve_environment=False):
@@ -61,16 +63,28 @@ class E2EDockerDeployer(E2EProcessHelper):
                 + (["--remote=false"] if self.name == "podman" else [])
             )
 
-        def inspect_image(self, process, reference, platform=None, preserve_environment=False):
+        def inspect_image(
+            self, process, reference, platform=None, preserve_environment=False
+        ):
             """Select a platform only when supported; callers still verify the returned architecture."""
             command = self.arguments(preserve_environment)
-            key = (*command, os.environ.get("DOCKER_CONTEXT"), os.environ.get("DOCKER_HOST"))
+            key = (
+                *command,
+                os.environ.get("DOCKER_CONTEXT"),
+                os.environ.get("DOCKER_HOST"),
+            )
             if key not in self._inspect_capabilities:
                 self._inspect_capabilities[key] = "--platform" in process.command(
                     command + ["image", "inspect", "--help"]
                 )
-            selection = ["--platform", platform] if platform and self._inspect_capabilities[key] else []
-            return json.loads(process.command(command + ["image", "inspect", *selection, reference]))[0]
+            selection = (
+                ["--platform", platform]
+                if platform and self._inspect_capabilities[key]
+                else []
+            )
+            return json.loads(
+                process.command(command + ["image", "inspect", *selection, reference])
+            )[0]
 
     def __init__(self, context):
         super().__init__(context)
@@ -180,7 +194,7 @@ class E2EDockerDeployer(E2EProcessHelper):
             for service in tuple(pending):
                 try:
                     container_id = self.command(
-                        self.prefix() + ["ps", "-q", service]
+                        self.prefix() + ["ps", "--all", "-q", service]
                     ).strip()
                     if not container_id:
                         continue
@@ -193,7 +207,18 @@ class E2EDockerDeployer(E2EProcessHelper):
                     status = str(state.get("Status", "")).lower()
                     health = str((state.get("Health") or {}).get("Status", "")).lower()
                     if status in {"exited", "dead"} or health == "unhealthy":
-                        raise RuntimeError(f"{service} stopped before becoming ready")
+                        output = self.command(
+                            self.engine.arguments()
+                            + ["logs", "--tail", "120", container_id],
+                            allow_exit_codes=(0, 1),
+                            include_stderr=True,
+                        )
+                        evidence = self.context.evidence(
+                            service + "-startup.log", output
+                        )
+                        raise AssertionError(
+                            f"{service} stopped before becoming ready; inspect {evidence.name}"
+                        )
                     if status == "running" and health in {"", "healthy"}:
                         pending.remove(service)
                 except (json.JSONDecodeError, KeyError, RuntimeError):

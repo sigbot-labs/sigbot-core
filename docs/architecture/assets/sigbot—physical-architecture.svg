@@ -47,7 +47,7 @@ path{stroke-linecap:round;stroke-linejoin:round}
 <g data-flow="4 / 6 / 8 / 10 / 18" data-source="api-server" data-target="database"><title>4 / 6 / 8 / 10 / 18: Domain transactions</title><path d="M220,815 L220,870" fill="none" stroke="#07101f" stroke-width="8"/><path d="M220,815 L220,870" fill="none" stroke="#9bb2ce" stroke-width="2.1" marker-end="url(#slate)"/></g>
 <g data-flow="4 / 6" data-source="api-server" data-target="cache"><title>4 / 6: Cache</title><path d="M970,810 L1088,810 L1088,920 L1120,920" fill="none" stroke="#07101f" stroke-width="8"/><path d="M970,810 L1088,810 L1088,920 L1120,920" fill="none" stroke="#9bb2ce" stroke-width="2.1" marker-end="url(#slate)"/></g>
 <g data-flow="7" data-source="controller" data-target="worker-zone"><title>7: Deploy Workflow components</title><path d="M1530,790 L1545,790 L1545,1050 L800,1050 L800,1100" fill="none" stroke="#07101f" stroke-width="8"/><path d="M1530,790 L1545,790 L1545,1050 L800,1050 L800,1100" fill="none" stroke="#53d9ff" stroke-width="2.1" marker-end="url(#cyan)"/></g>
-<g data-flow="8 / 10 / 18" data-source="workloads" data-target="api-server"><title>8 / 10 / 18: Internal gRPC</title><path d="M64,1550 L54,1550 L54,670 L70,670" fill="none" stroke="#07101f" stroke-width="8"/><path d="M64,1550 L54,1550 L54,670 L70,670" fill="none" stroke="#53d9ff" stroke-width="2.1" marker-end="url(#cyan)" marker-start="url(#cyan)"/></g>
+<g data-flow="8 / 10 / 18" data-source="workloads" data-target="api-server"><title>8 / 10 / 18: Internal HTTP</title><path d="M64,1550 L54,1550 L54,670 L70,670" fill="none" stroke="#07101f" stroke-width="8"/><path d="M64,1550 L54,1550 L54,670 L70,670" fill="none" stroke="#53d9ff" stroke-width="2.1" marker-end="url(#cyan)" marker-start="url(#cyan)"/></g>
 <g data-flow="8 / 26" data-source="sources" data-target="datafeed"><title>8 / 26: Feed ingress / paid retry*</title><path d="M1174,1510 L1124,1510 L1124,1290 L228,1290 L228,1320" fill="none" stroke="#07101f" stroke-width="8"/><path d="M1174,1510 L1124,1510 L1124,1290 L228,1290 L228,1320" fill="none" stroke="#56e1b0" stroke-width="2.1" marker-end="url(#mint)" marker-start="url(#mint)"/></g>
 <g data-flow="9" data-source="datafeed" data-target="evaluator"><title>9: </title><path d="M368,1360 L424,1360" fill="none" stroke="#07101f" stroke-width="8"/><path d="M368,1360 L424,1360" fill="none" stroke="#56e1b0" stroke-width="2.1" marker-end="url(#mint)"/></g>
 <g data-flow="10" data-source="evaluator" data-target="knowledge"><title>10: Historical evidence</title><path d="M704,1360 L736,1360 L736,1178 L1134,1178 L1134,1690 L1174,1690" fill="none" stroke="#07101f" stroke-width="8"/><path d="M704,1360 L736,1360 L736,1178 L1134,1178 L1134,1690 L1174,1690" fill="none" stroke="#56e1b0" stroke-width="2.1" marker-end="url(#mint)" marker-start="url(#mint)"/></g>
@@ -98,7 +98,7 @@ path{stroke-linecap:round;stroke-linejoin:round}
 <text x="240" y="852" class="edge-label" style="fill:#9bb2ce" font-size="17" >4 / 6 / 8 / 10 / 18  Domain transactions</text>
 <text x="982" y="851" class="edge-label" style="fill:#9bb2ce" font-size="17" >4 / 6  Cache</text>
 <text x="650" y="1035" class="edge-label" style="fill:#53d9ff" font-size="18" >7  Deploy Workflow components</text>
-<text x="100" y="1077" class="edge-label" style="fill:#53d9ff" font-size="17" >8 / 10 / 18  Internal gRPC</text>
+<text x="100" y="1077" class="edge-label" style="fill:#53d9ff" font-size="17" >8 / 10 / 18  Internal HTTP</text>
 <text x="1168" y="1367" class="edge-label" style="fill:#56e1b0" font-size="17" >8 / 26  Feed ingress / paid retry*</text>
 <text x="387" y="1344" class="edge-label" style="fill:#56e1b0" font-size="17" >9  </text>
 <text x="1168" y="1632" class="edge-label" style="fill:#56e1b0" font-size="17" >10  Historical evidence</text>
@@ -112,13 +112,13 @@ path{stroke-linecap:round;stroke-linejoin:round}
 <text x="903" y="1823" class="edge-label" style="fill:#56e1b0" font-size="17" >19  Notify / export</text>
 <text x="80" y="2195" class="edge-label" style="fill:#9bb2ce" font-size="17" >21  Private telemetry / archive</text>
 <text x="900" y="2161" class="edge-label" style="fill:#b8a0ff" font-size="17" >25  Payer: authorize / confirm</text>
-<text x="64" y="2436" class="note" style="fill:#9bb2ce" font-size="17" >Database target: only API Server opens SQL connections. Datafeed ingest / relay use gRPC; remaining direct paths still need migration.</text>
+<text x="64" y="2436" class="note" style="fill:#9bb2ce" font-size="17" >Database target: only API Server opens SQL connections. Datafeed ingest / relay use HTTP; remaining direct paths still need migration.</text>
 <text x="40" y="2470" class="note" style="fill:#53d9ff" font-size="19" >Reading order</text>
 <text x="40" y="2501" class="note" style="fill:#9bb2ce" font-size="18" >1–7: sign in, create tenant, configure, start and deploy. 8–19: one live trading cycle; continue from Datafeed for each new event.</text>
 <text x="40" y="2528" class="note" style="fill:#9bb2ce" font-size="18" >20–26: optional replay, operations and paid-service branches. Shared numbers denote branches of the same step.</text>
 <text x="40" y="2561" class="note" style="fill:#9bb2ce" font-size="17" >RAG: retrieval-augmented generation · LLM: large language model · A2A: Agent-to-Agent · MCP: Model Context Protocol</text>
 <text x="40" y="2587" class="note" style="fill:#9bb2ce" font-size="17" >SDK: software development kit · UI: user interface · API: application programming interface · CRUD: create, read, update, delete</text>
-<text x="40" y="2613" class="note" style="fill:#9bb2ce" font-size="17" >HTTP: Hypertext Transfer Protocol · gRPC: remote procedure call framework · MQTT: Message Queuing Telemetry Transport</text>
+<text x="40" y="2613" class="note" style="fill:#9bb2ce" font-size="17" >HTTP: Hypertext Transfer Protocol · WS: WebSocket · MQTT: Message Queuing Telemetry Transport</text>
 <text x="40" y="2648" class="note" style="fill:#ffcb78" font-size="17" >* Agentvault SDKs and CoinMarketCap are target integrations. RAG corpus validation and production retrieval remain acceptance work.</text>
 <text x="40" y="2674" class="note" style="fill:#9bb2ce" font-size="17" >AI supplies bounded hyperparameters; only Order submits live orders. Wallet books authoritative monetary facts, not placement acknowledgements.</text>
 <text x="40" y="2700" class="note" style="fill:#9bb2ce" font-size="17" >SQL: Structured Query Language · EMQX: MQTT broker · S3: Simple Storage Service · Secrets and tenant namespaces are pre-provisioned.</text>

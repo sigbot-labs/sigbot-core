@@ -148,7 +148,7 @@ HTTP、A2A 共用同一 Handler 与授权规则；mcpfather 生成的外部 MCP 
 - A2A API：`src/api/a2a/`；外部 MCP：[mcpfather 接入](api_CN.md#mcp)
 - 业务 Handler/Repository：`src/core/src/modules/`
 - Worker 与租户组件编排：`src/controller/`
-- Helm 集成：`deploy/helm/sigbot/charts/middleware/`
+- Helm 集成：`deploy/helm/sigbot/charts/`
 
 ### 已验证的请求上下文
 
@@ -180,19 +180,20 @@ Workflow 启动事务将图冻结到 `wf_run` 并置为 Controller 待处理状�
 `POST /api/v1/workflows/{id}/start?env=dev` 和 `POST /api/v1/workflows/{id}/stop?env=dev`，
 返回 `202 {"run_id":"..."}`。运行配置不可经 CRUD 改写。请求身份检查和 Hosted Login 部署见 [Kubernetes 手册](../../../runbooks/deployment.md#authguard)。
 
-## 内部 gRPC 与数据库边界
+## 内部 HTTP 与数据库边界
 
-目标为 API Server 独占数据库连接；组件之间通过 MQTT，同步领域操作通过内部 gRPC。
-`src/api/http/src/internal/` 是 API 进程内协议适配层，复用 Core Handler/Repository；
-`src/core/src/transport/` 统一拥有内部 protobuf 契约与传输，不含 SQL；当前不提供独立客户端 SDK。目前只接入 Datafeed
-Ingest/Relay，其余领域和 Datafeed Query 仍待迁移，见[验收缺口](../../../development/handover.md)。
+目标为 API Server 独占数据库连接；组件之间通过 MQTT，同步领域操作通过 HTTP。
+`src/api/http/src/internal/` 复用 Core Handler/Repository，挂在现有 HTTP listener；
+`src/core/src/transport/` 提供强类型 HTTP/WebSocket 客户端，不含 SQL 或 protobuf。
+Sigbot 业务 gRPC API、listener 和 protobuf 已删除；Authguard SDK、OTLP 使用各自的中间件协议。
+目前接入 Datafeed Ingest/Relay，其余领域和 Datafeed Query 仍待迁移，见[验收缺口](../../../development/handover.md)。
 
-`services.platform.api.grpc` 默认 enabled=true，bind_address=127.0.0.1:9092，
-endpoint=http://127.0.0.1:9092，token_secret=runtime_api_token，timeout_seconds=10。
-组件仅取得 Authguard 工作负载凭据，不持有签名密钥。API 检查 `/internal/datafeed` 写身份、
-租户/Workflow grant 和冻结活跃 Run 中的 Datafeed 节点。凭据由 Secret 提供。
-Controller 注入跨 Pod endpoint，远端 Worker 的 approved egress 需包含内部 API 的地址/端口。
-Helm 使用独立 ClusterIP Service，不将 gRPC 挂到公开 HTTP Service/Gateway。
+`services.platform.api.internal` 默认 enabled=true，endpoint=http://127.0.0.1:9000，
+token_secret=runtime_api_token，timeout_seconds=10。
+POST `/internal/datafeed` 提交强类型事件，WebSocket `/internal/datafeed/relay` 交换投递与 broker 确认。
+API 检查 `/internal/datafeed` 写身份、租户/Workflow grant 和冻结活跃 Run 中的 Datafeed 节点。
+凭据由 Secret 提供。Controller 注入已有 HTTP Service 的私网 endpoint；远端 Worker 的 approved
+出口需包含该地址/端口，不额外部署 Service，不添加公开 Gateway route。
 
 Ingest 复用 DurableMessage/DatafeedEvent，一次事务提交事件、投递身份、Checkpoint、Outbox。
 Relay 是有界双向流：API 持有一条待发记录的锁；组件用自己的 MQTT Client 发布，等待 PUBACK

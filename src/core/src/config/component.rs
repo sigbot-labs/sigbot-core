@@ -66,6 +66,8 @@ pub struct ComponentServicesProperties {
 #[serde(deny_unknown_fields)]
 pub struct ControllerProperties {
     #[serde(default)]
+    pub discovery: sigbot_discovery::DiscoveryConfig,
+    #[serde(default)]
     pub workers: WorkerDeployProperties,
     #[serde(flatten)]
     pub inner: ScheduledPropertiesBase,
@@ -245,7 +247,7 @@ impl Default for BacktestProperties {
 #[serde(deny_unknown_fields)]
 pub struct ApiProperties {
     #[serde(default)]
-    pub grpc: InternalApiProperties,
+    pub internal: InternalApiProperties,
     #[serde(default = "HttpApiProperties::default")]
     pub http: HttpApiProperties,
     #[serde(rename = "a2a", default = "A2AProperties::default")]
@@ -261,7 +263,7 @@ pub struct HttpApiProperties {
 impl Default for ApiProperties {
     fn default() -> Self {
         Self {
-            grpc: InternalApiProperties::default(),
+            internal: InternalApiProperties::default(),
             http: HttpApiProperties::default(),
             a2a: A2AProperties::default(),
         }
@@ -273,7 +275,6 @@ impl Default for ApiProperties {
 pub struct InternalApiProperties {
     pub enabled: bool,
     pub namespace: String,
-    pub bind_address: String,
     pub endpoint: String,
     pub token_secret: String,
     pub timeout_seconds: u64,
@@ -284,8 +285,7 @@ impl Default for InternalApiProperties {
         Self {
             enabled: true,
             namespace: "sigbot-system".into(),
-            bind_address: "127.0.0.1:9092".into(),
-            endpoint: "http://127.0.0.1:9092".into(),
+            endpoint: "http://127.0.0.1:9000".into(),
             token_secret: "runtime_api_token".into(),
             timeout_seconds: 10,
         }
@@ -317,7 +317,6 @@ impl InternalApiProperties {
                 && endpoint.fragment().is_none(),
             "invalid internal API endpoint"
         );
-        self.bind_address.parse::<std::net::SocketAddr>()?;
         anyhow::ensure!(
             (1..=120).contains(&self.timeout_seconds),
             "invalid internal API timeout"
@@ -466,7 +465,12 @@ impl ControllerProperties {
                 2048,
                 20,
             )),
-            redis: Some(Self::deployment("docker.io/library/redis:8-alpine", 500, 512, 8)),
+            redis: Some(Self::deployment(
+                "docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3",
+                500,
+                512,
+                8,
+            )),
             pgvector: Some(Self::deployment("docker.io/pgvector/pgvector:pg18", 1000, 2048, 20)),
             timescaledb: Some(Self::deployment(
                 "docker.io/timescale/timescaledb-ha:pg18",
@@ -483,6 +487,7 @@ impl Default for ControllerProperties {
     fn default() -> Self {
         Self {
             workers: WorkerDeployProperties::default(),
+            discovery: sigbot_discovery::DiscoveryConfig::default(),
             inner: ScheduledPropertiesBase::default(),
             images: DeployImagesProperties::default(),
             middleware: Self::default_middleware(),

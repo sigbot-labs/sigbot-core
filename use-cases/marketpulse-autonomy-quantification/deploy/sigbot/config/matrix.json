@@ -1,6 +1,7 @@
 {
   "docker": [
     "infrastructure",
+    "controller-discovery",
     "workflow-configuration",
     "workflow-start",
     "market-data",
@@ -15,6 +16,7 @@
   ],
   "kubernetes": [
     "infrastructure",
+    "controller-discovery",
     "workflow-configuration",
     "workflow-start",
     "market-data",

@@ -47,9 +47,8 @@ at this boundary. A future multi-agent review loop must be introduced behind
 ## Runtime and Scaling
 
 - Controller owns one Evaluator worker set per strategy pipeline.
-- Replicas of that worker set share an evaluator-specific consumer group.
-- Evaluator and Strategy Runner must not use the same group; both need the full
-  feed stream.
+- Evaluator and Strategy Runner use distinct persistent sessions; both receive the full feed stream.
+- Same-role shared replica consumption and distributed partition ownership remain unimplemented.
 - Stateful windows are partitioned by stable feed/instrument key. Scaling must
   preserve ordering and avoid two active owners for one window.
 - Evaluation runs are asynchronous. Strategy Runner uses the latest valid
@@ -80,7 +79,7 @@ at this boundary. A future multi-agent review loop must be introduced behind
 ## Implementation Alignment
 
 `SigbotEvaluatorRunner` consumes scoped feed events, loads only facts/cases
-available at the decision watermark, calls the bounded LLM/MAS path, validates
+available at the decision watermark, calls the bounded LLM path, validates
 the five-state probability result, and commits a versioned
 `HyperparametersUpdate` plus Outbox. Facts and inference are stored
 separately and cited cases must come from the admitted input.

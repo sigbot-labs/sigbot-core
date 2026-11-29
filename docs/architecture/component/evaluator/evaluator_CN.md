@@ -40,8 +40,8 @@ Endpoint，校验 `EvaluationAnswer`，再原子提交类型化更新与 Outbox�
 ## Runtime 与扩缩容
 
 - Controller 为每个 Strategy Pipeline 管理一组 Evaluator Worker。
-- 该 Worker Set 的 Replica 共用 Evaluator-specific Consumer Group。
-- Evaluator 与 Strategy Runner 禁止共用 Group；两者都需要完整 Feed Stream。
+- Evaluator 与 Strategy Runner 使用独立持久会话，两者都接收完整 Feed Stream。
+- 同角色 Replica 的共享消费和分布式分区所有权尚未实现。
 - Stateful Window 按稳定 Feed/Instrument Key 分区；扩容必须保持顺序，并避免一个
   Window 同时有两个 Active Owner。
 - Evaluation 异步运行；Strategy Runner 使用最新有效 Snapshot，不让每个行情 Tick

@@ -23,10 +23,11 @@ dependencies:
   version: 18.8.13
   repository: oci://registry-1.docker.io/bitnamicharts
   condition: middleware.postgres.enabled
-- name: redis
-  version: 0.38.2
-  repository: oci://registry-1.docker.io/cloudpirates
+- name: redis-cluster
+  version: 8.8.2
+  repository: oci://registry-1.docker.io/bitnamicharts
   condition: middleware.redis.enabled
+  alias: redis
 - name: emqx
   version: 5.8.9
   repository: https://repos.emqx.io/charts
@@ -57,3 +58,7 @@ dependencies:
   version: 0.33.1
   repository: https://charts.timescale.com
   condition: timescaledb.enabled
+- name: etcd
+  version: 12.0.18
+  repository: oci://registry-1.docker.io/bitnamicharts
+  condition: middleware.etcd.enabled

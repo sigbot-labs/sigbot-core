@@ -48,8 +48,10 @@ RUN export http_proxy="${HTTP_PROXY:-}" https_proxy="${HTTPS_PROXY:-}" no_proxy=
         pkg-config \
         cmake \
         protobuf-compiler \
+        libprotobuf-dev \
         libssl-dev \
         libcurl4-openssl-dev \
+        curl \
         ca-certificates \
         python3-dev \
         python3 \
@@ -57,6 +59,14 @@ RUN export http_proxy="${HTTP_PROXY:-}" https_proxy="${HTTPS_PROXY:-}" no_proxy=
         && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
+
+ARG TARGETARCH
+RUN set -eu; arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in amd64) checksum=fb5d12662fde6eeff36ac4ccacbf3abed96b0ee2de07afdde4edb14e613aee24 ;; arm64) checksum=c4d4be8e80082b7eaa411e3e231d62cf05d01cddfef59b0d01006a7901e11ee4 ;; *) exit 1 ;; esac; \
+    curl -fsSL --retry 3 "https://get.helm.sh/helm-v3.17.0-linux-${arch}.tar.gz" -o /tmp/helm.tar.gz; \
+    echo "$checksum  /tmp/helm.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/helm.tar.gz -C /tmp; install -m 0755 "/tmp/linux-${arch}/helm" /usr/local/bin/helm; \
+    rm -rf /tmp/helm.tar.gz "/tmp/linux-${arch}"
 
 # Set working directory
 WORKDIR /usr/src/app
@@ -76,6 +86,7 @@ ENV BUILD_TAG=${BUILD_TAG} BUILD_COMMIT_ID=${BUILD_COMMIT_ID} SOURCE_DATE_EPOCH=
 ARG TARGETARCH
 
 # Copy all source code and project files
+COPY deploy/helm/sigbot/charts/redis-cluster-8.8.2.tgz ./deploy/helm/sigbot/charts/redis-cluster-8.8.2.tgz
 COPY benchmarks ./benchmarks
 COPY build ./build
 COPY etc ./etc
@@ -92,7 +103,8 @@ RUN --mount=type=cache,id=sigbot-cargo-registry,target=/usr/local/cargo/registry
     set -eu; find src benchmarks build migration -type f -exec touch {} +; \
     size=$(du -sk target 2>/dev/null | cut -f1); \
     if [ "${size:-0}" -gt 20971520 ]; then cargo clean; fi; \
-    cargo build --locked --release ${BUILD_ARGS} -p sigbot-cmd --bins && \
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')" && \
+    CARGO_NET_OFFLINE=true cargo build --locked --release ${BUILD_ARGS} -p sigbot-cmd --bins && \
     install -m 0755 target/release/${PROJECT_NAME} /usr/local/cargo/bin/${PROJECT_NAME}
 
 #################################################
@@ -160,6 +172,7 @@ RUN groupadd -g 1000 ${PROJECT_NAME} && \
     chown -R ${PROJECT_NAME}:${PROJECT_NAME} /app
 
 # Copy the application binary
+COPY --from=base /usr/local/bin/helm /usr/local/bin/helm
 COPY --from=builder /usr/local/cargo/bin/${PROJECT_NAME} /usr/local/bin/${PROJECT_NAME}
 RUN test -n "$(/usr/local/bin/${PROJECT_NAME} --version)"
 

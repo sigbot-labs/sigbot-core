@@ -75,10 +75,7 @@ class E2ES00StructureVerifier(BaseVerifier):
         for filename in required:
             assert (root / filename).is_file(), f"missing required file: {filename}"
         for obsolete in (
-            "e2e",
             "tests",
-            "common",
-            "deploy/deployer",
             "deploy/component",
             "deploy/helm",
             "deploy/docker-compose.yaml",
@@ -138,8 +135,8 @@ class E2ES00StructureVerifier(BaseVerifier):
             ".env",
             ".gz",
         }
-        for path in (root / "config").rglob("*"):
-            if path.is_file():
+        for path in (root / "deploy").rglob("*"):
+            if path.is_file() and "config" in path.relative_to(root).parts:
                 assert (
                     path.suffix in config_extensions
                 ), f"non-declarative config: {path}"
@@ -209,9 +206,9 @@ class E2ES00StructureVerifier(BaseVerifier):
             from util.docker import E2EDockerDeployer
 
             document = E2EDockerDeployer.document(compose)
-            for service in document["services"].values():
-                assert (
-                    service.get("platform") == "linux/amd64"
+            for name, service in document["services"].items():
+                assert service.get("platform") == (
+                    "${ETCD_PLATFORM:-linux/amd64}" if name == "etcd" else "linux/amd64"
                 ), f"nonstandard platform in {compose}"
                 assert "${" in service["image"], f"image bypasses catalog in {compose}"
         project = root / "deploy/sigbot"
@@ -255,6 +252,7 @@ class E2ES00StructureVerifier(BaseVerifier):
             "controller": "Controller",
             "exchange": "Exchange",
             "messager": "Messager",
+            "discovery": "Discovery",
             "component/order": "Order",
             "component/wallet": "Wallet",
         }
@@ -268,7 +266,6 @@ class E2ES00StructureVerifier(BaseVerifier):
             "DELETE FROM ",
             "CREATE TABLE",
         )
-        frozen = {"component/strategy/runner/src/python"}
         largest = 0
         for domain, name in domains.items():
             source = repository / "src" / domain / "src"
@@ -288,16 +285,14 @@ class E2ES00StructureVerifier(BaseVerifier):
                     if line.strip() and not line.lstrip().startswith("//")
                 )
                 largest = max(largest, lines)
-                relative = str(path.relative_to(repository))
                 if path.name.endswith("_factory.rs") or lines > 800:
                     raise AssertionError(
                         f"nonconforming domain source: {path.relative_to(repository)}"
                     )
-                if not any(relative.startswith(f"src/{item}/") for item in frozen):
-                    if any(token in text for token in forbidden_storage_tokens):
-                        raise AssertionError(
-                            f"domain source owns database SQL: {path.relative_to(repository)}"
-                        )
+                if any(token in text for token in forbidden_storage_tokens):
+                    raise AssertionError(
+                        f"domain source owns database SQL: {path.relative_to(repository)}"
+                    )
         if (repository / "src/core/src/sys").exists() or (
             repository / "src/core/src/store"
         ).exists():

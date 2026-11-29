@@ -34,12 +34,21 @@ pub trait IController: IProvider {
 pub struct CentralController {
     state: Arc<SigbotState>,
     scheduler: WorkerScheduler,
+    presence: tokio::sync::Mutex<Option<crate::presence::ControllerPresence>>,
+    discovery: Arc<dyn sigbot_discovery::IDiscovery>,
 }
 
 impl CentralController {
-    pub fn new(cron: Option<String>, channels: Option<usize>, state: Arc<SigbotState>) -> Arc<Self> {
+    pub fn new(
+        cron: Option<String>,
+        channels: Option<usize>,
+        state: Arc<SigbotState>,
+        discovery: Arc<dyn sigbot_discovery::IDiscovery>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             state,
+            discovery,
+            presence: tokio::sync::Mutex::new(None),
             scheduler: WorkerScheduler::new(cron, channels),
         })
     }
@@ -56,6 +65,25 @@ impl IController for CentralController {
 impl IProvider for CentralController {
     async fn init(&self) -> anyhow::Result<()> {
         common_telemetry::readiness::RuntimeReadiness::business("controller", false);
+        let discovery = &self.state.config.services.platform.controller.discovery;
+        discovery.validate()?;
+        let instance = sigbot_discovery::ServiceInstance {
+            service: "sigbot-controller".into(),
+            instance_id: discovery
+                .instance_id
+                .clone()
+                .unwrap_or_else(|| sigbot_types::Uuid::now_v7().to_string()),
+            endpoint: discovery.advertise_endpoint.clone(),
+            metadata: std::collections::BTreeMap::from([("version".into(), env!("CARGO_PKG_VERSION").into())]),
+        };
+        *self.presence.lock().await = Some(
+            crate::presence::ControllerPresence::start(
+                self.discovery.clone(),
+                instance,
+                discovery.registry.ttl_seconds,
+            )
+            .await?,
+        );
         let router = Arc::new(WorkerRouter::new(self.state.clone()));
         let reconciler = Arc::new(WorkerReconciler::new(self.state.clone(), router)?);
         self.scheduler.start(reconciler).await?;
@@ -66,6 +94,9 @@ impl IProvider for CentralController {
     async fn close(&self) -> anyhow::Result<()> {
         common_telemetry::readiness::RuntimeReadiness::business("controller", false);
         self.scheduler.stop().await;
+        if let Some(presence) = self.presence.lock().await.take() {
+            presence.close().await?;
+        }
         Ok(())
     }
 }

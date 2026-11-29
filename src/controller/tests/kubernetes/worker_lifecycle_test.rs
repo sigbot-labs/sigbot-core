@@ -77,7 +77,7 @@ impl Fixture {
         .await?;
         let mut plans = WorkerPlan::from_snapshot(&scope, workflow, &run, &snapshot)?;
         for plan in &mut plans {
-            plan.bind_api(&config.services.platform.api.grpc)?;
+            plan.bind_api(&config.services.platform.api.internal)?;
             plan.bind_strategy(config.services.component.strategy.as_ref())?;
         }
         ensure!(
@@ -322,7 +322,7 @@ print(json.dumps(results))
             &self.snapshot,
         )?;
         for plan in &mut self.plans {
-            plan.bind_api(&self.state.config.services.platform.api.grpc)?;
+            plan.bind_api(&self.state.config.services.platform.api.internal)?;
             plan.bind_strategy(self.state.config.services.component.strategy.as_ref())?;
         }
         let strategy = self

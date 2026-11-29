@@ -135,6 +135,12 @@ class E2EProcessHelper:
                 if path.suffix in {".rs", ".py", ".proto"}
             )
             sources.extend((root / "proto").glob("*.proto"))
+            if name == "sigbot-controller":
+                # Controller embeds this official chart with include_bytes!.
+                # A chart-only change must invalidate its dependent test binaries.
+                sources.append(
+                    repository / "deploy/helm/sigbot/charts/redis-cluster-8.8.2.tgz"
+                )
             if name == package and include_tests:
                 sources.extend((root / "tests").rglob("*.rs"))
             pending.extend(
@@ -253,7 +259,46 @@ class E2EProcessHelper:
                     check=True,
                     timeout=context.timeout_seconds,
                 )
-            command = ["cargo", "test", "-p", package, "--test", target]
+            command = [
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                package,
+                "--test",
+                target,
+                "--no-run",
+            ]
+            build = subprocess.run(
+                [*(command_prefix or []), *command],
+                cwd=repository,
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=context.build_timeout_seconds,
+                check=False,
+            )
+            evidence = context.evidence(
+                target + "-build.log", build.stdout + build.stderr
+            )
+            if build.returncode:
+                raise RuntimeError(
+                    f"Rust contract build failed; inspect {evidence.name}"
+                )
+            from dataclasses import replace
+
+            result = E2EProcessHelper.execute(
+                replace(context, skip_build=True),
+                package,
+                target,
+                tests,
+                extra_environment,
+                command_prefix,
+                ignored=ignored,
+            )
+            result["build_command"] = command
+            result["build_evidence"] = str(evidence)
+            return result
         commands, outputs = [], []
         for name in tests:
             flags = [

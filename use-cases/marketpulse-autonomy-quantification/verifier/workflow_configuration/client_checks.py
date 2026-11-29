@@ -32,9 +32,10 @@ class RedisFixture:
         "unauthenticated_client_is_rejected",
     ]
 
-    def __init__(self, context, nodes):
+    def __init__(self, context, nodes, image_key="E2E_REDIS_IMAGE"):
         self.context = replace(context, scenario=f"rust-cache-{nodes}")
         self.nodes = nodes
+        self.image_key = image_key
         self.engine = E2EDockerDeployer.Engine("MARKETPULSE_CACHE_COMMAND").arguments()
         self.password = secrets.token_urlsafe(32)
         self.owned = []
@@ -134,7 +135,7 @@ class RedisFixture:
     def deploy(self):
         from util.images import E2EImagesDefinitions
 
-        self.image = os.environ["E2E_REDIS_IMAGE"]
+        self.image = os.environ[self.image_key]
         E2EImagesDefinitions.ensure_local(E2EProcessHelper(self.context), [self.image])
         self.ports = (
             [16400] if self.nodes == 1 else [16401 + i for i in range(self.nodes)]
@@ -218,6 +219,16 @@ class RedisFixture:
                 self.command(arguments + [self.image, "/etc/redis/fixture.conf"])
             )
             while True:
+                state = json.loads(
+                    self.command(
+                        ["inspect", "--format", "{{json .State}}", self.owned[-1]]
+                    )
+                )
+                if state.get("Status") in {"exited", "dead"}:
+                    self.command(["logs", "--tail", "80", self.owned[-1]], cleanup=True)
+                    raise AssertionError(
+                        f"owned Redis fixture exited ({state.get('ExitCode')}); inspect {self.log.name}"
+                    )
                 try:
                     pong = self.command(
                         ["exec", self.owned[-1], "redis-cli", "-p", str(port), "ping"]
@@ -359,7 +370,11 @@ class RedisFixture:
         )
         for port in self.ports:
             self.kube.port_forward(
-                self.pod, port, port, self.context.root / ".runtime/kube-forwards.json"
+                self.pod,
+                port,
+                port,
+                self.context.root / ".runtime/kube-forwards.json",
+                restart=True,
             )
 
     def init(self):

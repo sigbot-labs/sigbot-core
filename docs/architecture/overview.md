@@ -39,7 +39,7 @@ The physical view shows the platform namespace, isolated remote Docker or
 Kubernetes workers, independent mcpfather-generated MCP deployment, and private
 storage and operations boundaries. The target gives API Server exclusive
 PostgreSQL/TimescaleDB/pgvector connections; Controller and all nine components
-use internal gRPC for synchronous domain operations and MQTT between components.
+use internal HTTP for synchronous domain operations and MQTT between components.
 Only Datafeed ingress/relay have migrated so far; see the
 [first-use-case review](../development/handover.md) for remaining direct access.
 
@@ -229,9 +229,7 @@ deployed Workflow nodes.
 
 - A published topic never contains MQTT's `$share` prefix. `$share` is a
   subscription filter concern.
-- Evaluator and Strategy Runner use different consumer groups for the same
-  feed. Replicas of one component share a group; different component roles do
-  not, otherwise they would divide events instead of each receiving them.
+- Evaluator and Strategy Runner use separate persistent sessions and each receives the full feed. Same-role shared replica consumption requires partition ownership and is not yet implemented; named local subscriptions are not distributed consumer groups.
 - Business-event ownership follows the producer: Datafeed owns feed events,
   Evaluator owns evaluation snapshots, Strategy Runner owns trade intents, Order owns
   execution facts, and Wallet owns portfolio snapshots. Messager owns only the
@@ -405,7 +403,7 @@ scoped `cluster_info` and never share write responsibility implicitly.
 
 ## Deployment and bootstrap contracts
 
-Application templates are grouped under `templates/api/{config,bootstrap,storage,workload,network,gateway}/` with `http-*` and `a2a-*` filenames, plus `templates/controller/`; Controller creates the nine tenant components dynamically. Upstream middleware dependency archives live directly under `charts/`, without a wrapper chart. Ordinary business storage uses the Bitnami PostgreSQL chart and its default image. TimescaleDB uses its official chart and image. pgvector uses its official image in an independent PostgreSQL chart instance. All three have separate endpoints, credentials and volumes in both platform and tenant deployments. Redis Cluster uses the upstream CloudPirates chart and official Redis image. Platform and Controller share recovery orchestration around official redis-cli operations; recovery must preserve node IDs, slots and data. Initialize their extensions separately from `migration/20261031000000/postgres/init.timescaledb.sql` and `init.vector.sql`; business schema migration never installs either extension. ConfigMaps and Secrets are separate, and Deployments carry configuration checksums. Authguard defaults to enabled as independent middleware in the platform release namespace, with dedicated PostgreSQL/Redis services, separate credentials and bootstrap.
+Application templates are grouped under `templates/api/{config,bootstrap,storage,workload,network,gateway}/` with `http-*` and `a2a-*` filenames, plus `templates/controller/`; Controller creates the nine tenant components dynamically. Upstream middleware dependency archives live directly under `charts/`, without a wrapper chart. Ordinary business storage uses the Bitnami PostgreSQL chart and its default image. TimescaleDB uses its official chart and image. pgvector uses its official image in an independent PostgreSQL chart instance. All three have separate endpoints, credentials and volumes in both platform and tenant deployments. Redis Cluster uses the standard Bitnami redis-cluster 8.8.2 chart, including tenant resources rendered by Controller. Its pinned Redis 7.0.14 image matches Authguard. Controller membership uses the shared IDiscovery SPI with RedisDiscovery and EtcdDiscovery; the standard Bitnami etcd 12.0.18 chart is also vendored. Custom Redis startup/recovery scripts are removed. Existing Redis 8 data/topologies require an explicit migration before changing images or volumes. Initialize their extensions separately from `migration/20261031000000/postgres/init.timescaledb.sql` and `init.vector.sql`; business schema migration never installs either extension. ConfigMaps and Secrets are separate, and Deployments carry configuration checksums. Authguard defaults to enabled as independent middleware in the platform release namespace, with dedicated PostgreSQL/Redis services, separate credentials and bootstrap.
 
 `setup-secret-common.sh` and its Kubernetes/AWS/GCP/Vault peers validate one canonical payload from `sigbot-secret.env.example`, then synchronize the target Secret; failure aborts installation. The same PostgreSQL/Redis credential values feed middleware startup and typed central configuration, with only references in values. Runtime Secret rotation increments `secrets.revision`. Platform workloads run the baseline migration initContainer before startup, while Controller uses each cluster record's provider instead of a global Docker/Kubernetes switch.
 

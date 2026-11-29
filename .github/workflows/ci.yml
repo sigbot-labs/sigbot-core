@@ -43,7 +43,7 @@ jobs:
       - name: Install build and E2E dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config cmake protobuf-compiler libssl-dev libcurl4-openssl-dev python3-dev python3-venv python3-yaml podman
+          sudo apt-get install -y pkg-config cmake protobuf-compiler libprotobuf-dev libssl-dev libcurl4-openssl-dev python3-dev python3-venv python3-yaml podman
           "$PYTHON" -m pip install --user --break-system-packages -r src/component/strategy/runner/requirements.txt
           docker compose version
       - name: Name the PR test artifacts
@@ -52,7 +52,11 @@ jobs:
         run: echo "VERSION=dirty-${HEAD_SHA:0:8}" >> "$GITHUB_ENV"
       - name: Build every module
         id: build
-        run: make build
+        run: |
+          cargo fetch --locked
+          export CARGO_NET_OFFLINE=true
+          make build
+          echo 'CARGO_NET_OFFLINE=true' >> "$GITHUB_ENV"
       - name: Check format and lint
         id: quality
         run: make fmt lint
@@ -86,6 +90,7 @@ jobs:
         run: |
           curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644
           kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml wait --for=condition=Ready node --all --timeout=180s
+          echo 'KUBECONFIG=/etc/rancher/k3s/k3s.yaml' >> "$GITHUB_ENV"
       - name: Run the Marketpulse Kubernetes E2E matrix
         id: e2e-kubernetes
         if: ${{ !cancelled() && steps.k3s.outcome == 'success' }}

@@ -60,6 +60,6 @@ class E2ES10ConfigurationVerifier(BaseVerifier):
             context,
             "sigbot-http",
             "internal",
-            ["http_configuration_and_grpc_ingestion_preserve_transactions"],
+            ["http_configuration_and_ingestion_preserve_transactions"],
             {"MARKETPULSE_DATABASE_URL": context.secret("database_url_env")},
         )

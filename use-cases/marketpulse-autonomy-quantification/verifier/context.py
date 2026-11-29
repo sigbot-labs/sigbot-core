@@ -182,6 +182,7 @@ class CaseEnvironment:
             "MARKETPULSE_MQTT_USERNAME": "marketpulse",
             "MARKETPULSE_MINIO_ACCESS_KEY": "marketpulse",
             "MARKETPULSE_MINIO_SECRET_KEY": secrets.token_urlsafe(32),
+            "ETCD_ROOT_PASSWORD": secrets.token_urlsafe(32),
         }
         for key, value in defaults.items():
             os.environ.setdefault(key, value)

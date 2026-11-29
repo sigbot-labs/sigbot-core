@@ -246,9 +246,10 @@ class KubernetesWorkers(E2EKubernetesDeployer):
         api.signing_key = os.environ[api.signing_variable]
         workflow_id = E2EOtherDefinitions.generate()
         namespace = self.context.config["deployment"]["namespace"]
-        api_service = self.resource("service", "sigbot-internal", namespace=namespace)
+        api_name = self.service_name("api")
+        api_service = self.resource("service", api_name, namespace=namespace)
         api_addresses = {api_service["spec"]["clusterIP"]}
-        endpoints = self.resource("endpoints", "sigbot-internal", namespace=namespace)
+        endpoints = self.resource("endpoints", api_name, namespace=namespace)
         api_addresses.update(
             address["ip"]
             for subset in endpoints.get("subsets", [])
@@ -282,7 +283,7 @@ class KubernetesWorkers(E2EKubernetesDeployer):
             )
         )
         public = {
-            "SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT": f"http://sigbot-internal.{namespace}.svc.cluster.local:9092",
+            "SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT": f"http://sigbot-server.{namespace}.svc.cluster.local:9000",
             "SIGBOT__STORAGE__PROVIDER": "Postgres",
             "SIGBOT__STORAGE__POSTGRES__HOST": self.database_ip,
             "SIGBOT__STORAGE__POSTGRES__PORT": "5432",
@@ -394,9 +395,9 @@ class KubernetesWorkers(E2EKubernetesDeployer):
                 "tenant_namespace_prefix"
             ],
         }
-        config["services"]["platform"]["api"]["grpc"].update(
+        config["services"]["platform"]["api"]["internal"].update(
             namespace=namespace,
-            endpoint=f"http://sigbot-internal.{namespace}.svc.cluster.local:9092",
+            endpoint=f"http://sigbot-server.{namespace}.svc.cluster.local:9000",
         )
         config["services"]["component"]["strategy"]["policy"]["network"] = {
             "mode": "allowlist",
@@ -422,8 +423,8 @@ class KubernetesWorkers(E2EKubernetesDeployer):
                     {"host": self.database_ip, "port": 5432},
                     {"host": self.broker_ip, "port": 1883},
                     {
-                        "host": f"sigbot-internal.{namespace}.svc.cluster.local",
-                        "port": 9092,
+                        "host": f"sigbot-server.{namespace}.svc.cluster.local",
+                        "port": 9000,
                     },
                     {"host": service["spec"]["clusterIP"], "port": 8080},
                 ]

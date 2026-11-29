@@ -36,6 +36,20 @@ spec:
             {{- include "sigbot.configEnvironment" . | nindent 12 }}
             - {name: SIGBOT__MGMT__HOST, value: 0.0.0.0}
             - {name: SIGBOT__MGMT__PORT, value: "9001"}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__INSTANCE_ID, valueFrom: {fieldRef: {fieldPath: metadata.uid}}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ADVERTISE_ENDPOINT, value: 'http://$(POD_IP):9001'}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__PROVIDER, value: {{ .Values.sigbot.controller.discovery.provider | quote }}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__REGISTRY__NAMESPACE, value: {{ .Values.sigbot.controller.discovery.namespace | quote }}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__REGISTRY__TTL_SECONDS, value: {{ .Values.sigbot.controller.discovery.ttlSeconds | quote }}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__REDIS__NODES, value: {{ include "sigbot.redisNodes" . | quote }}}
+            - name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__REDIS__PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.existingSecret }}, key: REDIS_PASSWORD}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ETCD__ENDPOINTS, value: {{ printf "http://%s:2379" .Values.etcd.fullnameOverride | quote }}}
+            - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ETCD__USERNAME, value: root}
+            - name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ETCD__PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.existingSecret }}, key: ETCD_ROOT_PASSWORD}}
+
             {{- with .Values.sigbot.controller.scope.env }}
             - {name: SIGBOT__AUTHGUARD__SERVICE_ENV, value: {{ . | quote }}}
             {{- end }}

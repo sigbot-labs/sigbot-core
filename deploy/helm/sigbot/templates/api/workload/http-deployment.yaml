@@ -33,13 +33,11 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           ports:
             - {name: http, containerPort: 9000}
-            - {name: internal-grpc, containerPort: 9092}
             - {name: management, containerPort: 9001}
           env:
             {{- include "sigbot.configEnvironment" . | nindent 12 }}
             - {name: SIGBOT__MGMT__HOST, value: 0.0.0.0}
             - {name: SIGBOT__MGMT__PORT, value: "9001"}
-            - {name: SIGBOT__SERVICES__PLATFORM__API__GRPC__BIND_ADDRESS, value: "0.0.0.0:9092"}
             {{- include "sigbot.tenantMiddlewareEnvironment" . | nindent 12 }}
             {{- include "sigbot.secretEnvironment" . | nindent 12 }}
             {{- include "sigbot.authguardEnvironment" . | nindent 12 }}

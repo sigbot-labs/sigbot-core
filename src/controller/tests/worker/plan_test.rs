@@ -17,14 +17,14 @@ pub(super) struct Fixture;
 fn worker_binds_the_operator_api_endpoint_and_secret_reference() {
     let mut plan = Fixture::plans().remove(0);
     let mut api = sigbot_core::config::config::InternalApiProperties::default();
-    api.endpoint = "http://sigbot-internal:9092".into();
+    api.endpoint = "http://sigbot-server:9000".into();
     plan.bind_api(&api).unwrap();
     assert_eq!(
-        plan.environment["SIGBOT__SERVICES__PLATFORM__API__GRPC__ENDPOINT"],
+        plan.environment["SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT"],
         api.endpoint
     );
     assert_eq!(
-        plan.environment["SIGBOT__SERVICES__PLATFORM__API__GRPC__TOKEN_SECRET"],
+        plan.environment["SIGBOT__SERVICES__PLATFORM__API__INTERNAL__TOKEN_SECRET"],
         "runtime_api_token"
     );
     assert!(!plan.environment.keys().any(|key| key.contains("PASSWORD")));
