@@ -259,10 +259,8 @@ class ApplicationDeployment:
                         docker.engine.arguments() + ["tag", images[0], image]
                     )
             for image in images:
-                docker.command(
-                    docker.engine.arguments()
-                    + ["image", "inspect", "--platform", "linux/amd64", image]
-                )
+                metadata = docker.engine.inspect_image(docker, image, "linux/amd64")
+                assert metadata["Os"] + "/" + metadata["Architecture"] == "linux/amd64"
 
     @staticmethod
     def start_platform(context):

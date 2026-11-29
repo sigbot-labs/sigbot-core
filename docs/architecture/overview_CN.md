@@ -325,7 +325,7 @@ Schema Owner 执行迁移；应用账户仅有 DML，不能有 Schema、Trigger 
 
 ## 部署与 Bootstrap 契约
 
-Helm 的应用模板按 `std-api/a2a-api/controller` 分域，九组件由 Controller 动态创建。中间件以标准子依赖归档直接存放在 `charts/`，不设置 Wrapper Chart。普通业务库使用 Bitnami PostgreSQL Chart 及默认镜像；TimescaleDB 使用 Timescale 官方 Chart/镜像；pgvector 使用官方 pgvector 镜像和独立 PostgreSQL Chart 实例。三者具有独立地址、凭据和数据卷，平台和租户均不得隐式合并。Redis Cluster 采用 CloudPirates 上游 Chart 和 Redis 官方镜像；控制器与平台共享恢复程序，调用官方 redis-cli 创建及重新连接集群，禁止通过重置节点 ID、槽位或数据来伪造恢复。扩展初始化分别加载 `migration/20261031000000/postgres/init.timescaledb.sql` 和 `init.vector.sql`；普通业务迁移不安装这两种扩展。ConfigMap 与 Secret 分离，Deployment 带配置校验和。Authguard 默认启用，在平台 Release namespace 中作为独立中间件部署，拥有独立 PostgreSQL/Redis 服务、凭据和 Bootstrap。
+Helm 的 API 模板统一位于 `templates/api/{config,bootstrap,storage,workload,network,gateway}/`，文件按 `http-*` 与 `a2a-*` 对齐；Controller 保持 `templates/controller/` 分域，九组件由 Controller 动态创建。中间件以标准子依赖归档直接存放在 `charts/`，不设置 Wrapper Chart。普通业务库使用 Bitnami PostgreSQL Chart 及默认镜像；TimescaleDB 使用 Timescale 官方 Chart/镜像；pgvector 使用官方 pgvector 镜像和独立 PostgreSQL Chart 实例。三者具有独立地址、凭据和数据卷，平台和租户均不得隐式合并。Redis Cluster 采用 CloudPirates 上游 Chart 和 Redis 官方镜像；控制器与平台共享恢复程序，调用官方 redis-cli 创建及重新连接集群，禁止通过重置节点 ID、槽位或数据来伪造恢复。扩展初始化分别加载 `migration/20261031000000/postgres/init.timescaledb.sql` 和 `init.vector.sql`；普通业务迁移不安装这两种扩展。ConfigMap 与 Secret 分离，Deployment 带配置校验和。Authguard 默认启用，在平台 Release namespace 中作为独立中间件部署，拥有独立 PostgreSQL/Redis 服务、凭据和 Bootstrap。
 
 `setup-secret-common.sh` 及 Kubernetes/AWS/GCP/Vault 同族脚本校验 `sigbot-secret.env.example` 的唯一 Canonical Payload 后同步目标 Secret，失败必须中止安装。同一 PostgreSQL/Redis 凭据值映射到中间件启动与中央强类型配置，Values 只存引用；Runtime Secret 轮换需递增 `secrets.revision`。平台工作负载启动前通过迁移 InitContainer 应用基线；Controller 按各 Cluster 记录选择 Provider，不设置全局 Docker/Kubernetes 开关。
 

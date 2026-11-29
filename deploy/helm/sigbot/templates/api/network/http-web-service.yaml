@@ -1,0 +1,15 @@
+{{- if .Values.sigbot.web.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sigbot.fullname" . }}-web
+  labels:
+    {{- include "sigbot.labels" . | nindent 4 }}
+    sigbot.io/component: web
+spec:
+  type: ClusterIP
+  ports: [{name: http, port: 8080, targetPort: http}]
+  selector:
+    {{- include "sigbot.selectorLabels" . | nindent 4 }}
+    component: web
+{{- end }}

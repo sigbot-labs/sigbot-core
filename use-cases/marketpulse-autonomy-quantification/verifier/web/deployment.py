@@ -20,12 +20,7 @@ class WebDeployment:
             ("AUTHGUARD_WEB_IMAGE", "sigbot-authguard-web", "authguard_web"),
         ):
             reference = os.environ[key]
-            image = json.loads(
-                docker.command(
-                    docker.engine.arguments()
-                    + ["image", "inspect", "--platform", "linux/amd64", reference]
-                )
-            )[0]
+            image = docker.engine.inspect_image(docker, reference, "linux/amd64")
             expected = image["Id"]
             deployer = context.controller()
             if context.deployer == "docker":

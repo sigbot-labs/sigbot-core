@@ -15,7 +15,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/std-api/platform-configmap.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath "/api/config/http-platform-configmap.yaml") . | sha256sum }}
         secrets/revision: {{ .Values.secrets.revision | quote }}
       labels:
         {{- include "sigbot.selectorLabels" . | nindent 8 }}

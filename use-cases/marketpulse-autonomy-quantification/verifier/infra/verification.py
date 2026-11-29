@@ -67,10 +67,13 @@ class DeploymentVerifier:
                 }
             )
         assert {p.name for p in (chart / "templates").iterdir() if p.is_dir()} == {
-            "std-api",
-            "a2a-api",
+            "api",
             "controller",
         }
+        assert not (chart / "templates/std-api").exists()
+        assert not (chart / "templates/a2a-api").exists()
+        for template in (chart / "templates/api").rglob("*.yaml"):
+            assert template.name.startswith(("http-", "a2a-")), template
         assert not (chart / "migration").exists()
         assert not (chart / "charts/middleware").exists()
         self.command(["helm", "lint", str(chart)])
@@ -108,15 +111,47 @@ class DeploymentVerifier:
                 assert all(
                     "aliyuncs.com/" in image for image in actual
                 ), f"rendered image bypasses CN registry: {actual}"
+            assert not any(r["kind"] == "Ingress" for r in resources)
             self.validate_runtime_resources(rendered)
             self.validate_middleware_defaults(rendered)
+        api_routes = self.validate_api_routes(chart)
         self.validate_external_middleware()
         return {
             "upstream_charts": packages,
             "image_sources": ["global", "aliyun"],
             "compose": self.validate_compose(),
-            "application_templates": ["std-api", "a2a-api", "controller"],
+            "application_templates": ["api", "controller"],
+            "api_routes": api_routes,
         }
+
+    def validate_api_routes(self, chart):
+        import copy
+        import yaml
+
+        baseline = self.catalog("global", overrides={}).helm_values()
+        gateway = baseline.setdefault("sigbot", {}).setdefault("api", {}).setdefault("gateway", {})
+        gateway.update(enabled=True, create=True, name="sigbot-route-check", className="sigbot-route-check", hostnames=[self.context.config["deployment"]["authguard"]["domain"]])
+        baseline.setdefault("authguard", {}).setdefault("envoy_gateway", {}).setdefault("ext_authz", {}).setdefault("gateway", {})["create"] = False
+        checked = []
+        for http, a2a in ((True, True), (True, False), (False, True)):
+            values = copy.deepcopy(baseline)
+            api = values["sigbot"]["api"]
+            api["enabled"] = http
+            api.setdefault("protocols", {}).setdefault("a2a", {})["enabled"] = a2a
+            rendered = self.command(["helm", "template", "sigbot", str(chart), "--namespace", "sigbot-system", *self.overrides(values)])
+            resources = [r for r in yaml.safe_load_all(rendered) if r]
+            assert not any(r["kind"] == "Ingress" for r in resources)
+            routes = {r["metadata"]["name"]: r for r in resources if r["kind"] == "HTTPRoute"}
+            for name, enabled, path in (("sigbot-api", http, "/api/"), ("sigbot-a2a", a2a, "/a2a"), ("sigbot-a2a-discovery", a2a, "/.well-known/agent-card.json")):
+                assert (name in routes) == enabled, (name, http, a2a)
+                if not enabled:
+                    continue
+                route = routes[name]
+                assert [match["path"]["value"] for rule in route["spec"]["rules"] for match in rule["matches"]] == [path]
+                protected = route["metadata"].get("labels", {}).get("authguard.io/protected")
+                assert protected == (None if name.endswith("-discovery") else "true")
+            checked.append({"http": http, "a2a": a2a, "gateway": "Envoy", "ingress": False})
+        return checked
 
     @staticmethod
     def validate_middleware_defaults(rendered):

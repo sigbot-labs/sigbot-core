@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::datafeed::datafeed::DatafeedGrpcApi;
+use super::datafeed::DatafeedGrpcApi;
 use anyhow::{ensure, Result};
 use async_trait::async_trait;
 use common_context::IProvider;
@@ -11,17 +11,17 @@ use tokio::{net::TcpListener, sync::Mutex, task::JoinHandle};
 use tokio_stream::wrappers::TcpListenerStream;
 
 #[async_trait]
-pub trait IGrpcApi: IProvider {
+pub trait IInternalApi: IProvider {
     fn address(&self) -> SocketAddr;
 }
 
-pub struct TonicGrpcApi {
+pub struct TonicInternalApi {
     address: SocketAddr,
     task: Mutex<Option<JoinHandle<()>>>,
     shutdown: tokio_util::sync::CancellationToken,
 }
 
-impl TonicGrpcApi {
+impl TonicInternalApi {
     pub async fn bind(state: Arc<SigbotState>, address: &str) -> Result<Arc<Self>> {
         ensure!(
             state.authguard.is_configured(),
@@ -55,14 +55,14 @@ impl TonicGrpcApi {
     }
 }
 
-impl IGrpcApi for TonicGrpcApi {
+impl IInternalApi for TonicInternalApi {
     fn address(&self) -> SocketAddr {
         self.address
     }
 }
 
 #[async_trait]
-impl IProvider for TonicGrpcApi {
+impl IProvider for TonicInternalApi {
     async fn close(&self) -> Result<()> {
         self.shutdown.cancel();
         if let Some(task) = self.task.lock().await.take() {

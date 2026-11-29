@@ -9,6 +9,8 @@ from util.process import E2EProcessHelper
 
 class E2EDockerDeployer(E2EProcessHelper):
     class Engine:
+        _inspect_capabilities = {}
+
         def __init__(self, override=None):
             command = os.environ.get(override, "") if override else ""
             arguments = shlex.split(
@@ -58,6 +60,17 @@ class E2EDockerDeployer(E2EProcessHelper):
                 + [self.name]
                 + (["--remote=false"] if self.name == "podman" else [])
             )
+
+        def inspect_image(self, process, reference, platform=None, preserve_environment=False):
+            """Select a platform only when supported; callers still verify the returned architecture."""
+            command = self.arguments(preserve_environment)
+            key = (*command, os.environ.get("DOCKER_CONTEXT"), os.environ.get("DOCKER_HOST"))
+            if key not in self._inspect_capabilities:
+                self._inspect_capabilities[key] = "--platform" in process.command(
+                    command + ["image", "inspect", "--help"]
+                )
+            selection = ["--platform", platform] if platform and self._inspect_capabilities[key] else []
+            return json.loads(process.command(command + ["image", "inspect", *selection, reference]))[0]
 
     def __init__(self, context):
         super().__init__(context)

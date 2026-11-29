@@ -64,18 +64,9 @@ class SigbotImage:
                 str(self.context.root.parents[1]),
             ]
             deployer.command(command)
-        document = json.loads(
-            deployer.command(
-                engine
-                + [
-                    "image",
-                    "inspect",
-                    "--platform",
-                    E2EImagesDefinitions.platform,
-                    image,
-                ]
-            )
-        )[0]
+        document = E2EDockerDeployer.Engine().inspect_image(
+            deployer, image, E2EImagesDefinitions.platform, preserve_environment=True
+        )
         actual = document["Os"] + "/" + document["Architecture"]
         if actual != E2EImagesDefinitions.platform:
             raise RuntimeError(

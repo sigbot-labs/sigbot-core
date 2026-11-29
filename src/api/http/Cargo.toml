@@ -11,6 +11,7 @@ workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+chrono.workspace = true
 common-context.workspace = true
 common-telemetry.workspace = true
 serde.workspace = true
@@ -21,6 +22,10 @@ sqlx.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
+tokio.workspace = true
+tokio-stream = { version = "0.1", features = ["net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tonic = { version = "0.14", features = ["tls-ring", "tls-native-roots"] }
 url.workspace = true
 uuid.workspace = true
 utoipa.workspace = true
@@ -28,8 +33,6 @@ utoipa-swagger-ui.workspace = true
 
 [dev-dependencies]
 authguard-adapter-rust.workspace = true
-chrono.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 sqlx.workspace = true
-tokio.workspace = true

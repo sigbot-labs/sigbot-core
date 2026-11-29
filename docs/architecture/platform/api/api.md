@@ -196,7 +196,7 @@ A Workflow start transaction freezes the graph into `wf_run` and marks it pendin
 
 ## Internal gRPC and database ownership
 
-API Server is the target's sole database client. Components use MQTT for asynchronous communication and internal gRPC for synchronous domain operations. `src/api/grpc/` runs inside API Server and reuses Core Handler/Repository; `src/core/src/transport/` owns internal protobuf contracts and transport without SQL; no standalone client SDK is shipped. Datafeed Ingest/Relay are connected; other domains and Datafeed Query still require migration. See the [acceptance gaps](../../../development/handover.md).
+API Server is the target's sole database client. Components use MQTT for asynchronous communication and internal gRPC for synchronous domain operations. `src/api/http/src/internal/` runs inside API Server and reuses Core Handler/Repository; `src/core/src/transport/` owns internal protobuf contracts and transport without SQL; no standalone client SDK is shipped. Datafeed Ingest/Relay are connected; other domains and Datafeed Query still require migration. See the [acceptance gaps](../../../development/handover.md).
 
 `services.platform.api.grpc` defaults to enabled=true, bind_address=127.0.0.1:9092, endpoint=http://127.0.0.1:9092, token_secret=runtime_api_token, timeout_seconds=10. Workloads receive Authguard credentials through Secrets, never the signing key. The service checks the `/internal/datafeed` write identity, tenant/Workflow grants and the Datafeed node in the frozen active Run. Controller injects the cross-Pod endpoint; approved remote-worker egress must include its address/port. Helm uses a separate ClusterIP Service rather than the public HTTP Service/Gateway.
 

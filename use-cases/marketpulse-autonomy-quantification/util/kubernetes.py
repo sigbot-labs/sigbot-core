@@ -141,10 +141,8 @@ class E2EKubernetesDeployer(E2EProcessHelper):
             )
 
         def import_image(self, image):
-            actual = self.deployer.command(
-                self.engine.arguments()
-                + ["image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image]
-            ).strip()
+            metadata = self.engine.inspect_image(self.deployer, image, self.platform)
+            actual = metadata["Os"] + "/" + metadata["Architecture"]
             if actual != self.platform:
                 raise RuntimeError(
                     f"worker image {image} is {actual}; expected {self.platform}"

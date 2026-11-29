@@ -12,8 +12,8 @@ use sigbot_core::{
     config::config::{AppConfig, AppConfigProperties},
     context::{authguard::AuthguardProvider, state::SigbotState},
 };
-use sigbot_grpc::grpc::{IGrpcApi, TonicGrpcApi};
 use sigbot_http::http::{AxumHttpApi, IHttpApi};
+use sigbot_http::internal::server::{IInternalApi, TonicInternalApi};
 use sigbot_types::{
     datafeed::event::DatafeedEvent,
     messager::{
@@ -43,7 +43,7 @@ async fn invalid_workload_credentials_are_rejected_without_database_access() -> 
         config.authguard.clone(),
         Arc::new(HeaderAccessContextResolver::new(Fixture::KEY)?),
     ));
-    let api = TonicGrpcApi::bind(Arc::new(state), "127.0.0.1:0").await?;
+    let api = TonicInternalApi::bind(Arc::new(state), "127.0.0.1:0").await?;
     let mut client = sigbot_core::transport::grpc::protocol::datafeed_client::DatafeedClient::connect(format!(
         "http://{}",
         api.address()
@@ -132,7 +132,7 @@ async fn http_configuration_and_grpc_ingestion_preserve_transactions() -> anyhow
         Arc::new(HeaderAccessContextResolver::new(Fixture::KEY)?),
     ));
     let pool = state.postgres_pool().await?;
-    let grpc = TonicGrpcApi::bind(Arc::new(state.clone()), "127.0.0.1:0").await?;
+    let grpc = TonicInternalApi::bind(Arc::new(state.clone()), "127.0.0.1:0").await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let fixture = Fixture {
         endpoint: format!("http://{}", listener.local_addr()?),

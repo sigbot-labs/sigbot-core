@@ -85,3 +85,9 @@ E2E generates its own mock domain (`sigbot.e2e.test`), certificates and users, w
 Configure scraping through the upstream `prometheus.serverFiles.prometheus.yml.scrape_configs` values; `grafana.enabled` exposes Controller plus nine component dashboards. Management listeners stay private. [Storage/bootstrap boundaries](../architecture/overview.md#deployment-contracts) remain distinct from tenant middleware.
 
 Use `make e2e-docker` / `make e2e-k8s` for acceptance. Consult the [dated evidence and gaps](../development/handover.md#acceptance); successful rendering or a healthy platform does not prove a full tenant Run or Hosted Login flow.
+
+API templates live under `templates/api/`, split into config, bootstrap, storage, workload, network and gateway layers. YAML filenames start with `http-` or `a2a-`; each Web workload, Service and HTTPRoute is a separate resource file. HTTP and A2A have separate protected routes and A2A discovery remains public. Business ingress uses Envoy Gateway/HTTPRoute exclusively; the legacy `sigbot.api.ingress` values and Ingress template are removed.
+
+The Redis recovery asset is a symlink to the Controller-owned script, packaged into its ConfigMap for platform Redis. Business Redis uses the CloudPirates chart/official Redis image; Authguard uses Bitnami Redis independently. The shared redis-cli orchestration is required for cluster-wide address changes while preserving node IDs, slots and data.
+
+Authguard Redis remains the same Bitnami 7.0.14 Debian 11 r3 build, now pinned to the publicly available `docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3` archive tag. The former short `bitnami/redis-cluster:7.0.14` tag is unavailable; the full tag is also used by the Aliyun profile. This is an archived vendor build, so a future Redis lifecycle/security upgrade is separate from this topology cleanup.

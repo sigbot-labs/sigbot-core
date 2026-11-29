@@ -10067,7 +10067,6 @@ dependencies = [
  "sigbot-datafeed",
  "sigbot-evaluator",
  "sigbot-exporter",
- "sigbot-grpc",
  "sigbot-http",
  "sigbot-logger",
  "sigbot-messager",
@@ -10328,30 +10327,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sigbot-grpc"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "authguard-adapter-rust",
- "axum 0.8.3",
- "chrono",
- "common-context",
- "common-telemetry",
- "reqwest 0.12.15",
- "serde_json",
- "sigbot-core",
- "sigbot-http",
- "sigbot-types",
- "sqlx",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tonic 0.14.8",
- "tracing",
-]
-
-[[package]]
 name = "sigbot-http"
 version = "1.0.0"
 dependencies = [
@@ -10370,6 +10345,9 @@ dependencies = [
  "sigbot-types",
  "sqlx",
  "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic 0.14.8",
  "tower 0.5.2",
  "tower-http 0.5.2",
  "tracing",

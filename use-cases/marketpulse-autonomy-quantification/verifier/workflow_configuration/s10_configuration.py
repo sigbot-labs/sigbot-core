@@ -58,8 +58,8 @@ class E2ES10ConfigurationVerifier(BaseVerifier):
     def _verify_internal_api(context: VerificationContext):
         return E2EProcessHelper.execute(
             context,
-            "sigbot-grpc",
-            "runtime",
+            "sigbot-http",
+            "internal",
             ["http_configuration_and_grpc_ingestion_preserve_transactions"],
             {"MARKETPULSE_DATABASE_URL": context.secret("database_url_env")},
         )

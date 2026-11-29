@@ -1,0 +1,14 @@
+{{- $gateway := .Values.sigbot.api.gateway }}
+{{- if and $gateway.enabled $gateway.create }}
+{{- if .Values.authguard.envoy_gateway.ext_authz.gateway.create }}
+{{- fail "set authguard.envoy_gateway.ext_authz.gateway.create=false when the platform owns the TLS Gateway" }}
+{{- end }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: {{ $gateway.className }}
+  labels:
+    {{- include "sigbot.labels" . | nindent 4 }}
+spec:
+  controllerName: {{ $gateway.controllerName }}
+{{- end }}

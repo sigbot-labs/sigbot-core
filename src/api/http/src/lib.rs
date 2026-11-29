@@ -5,7 +5,7 @@ pub mod datasource;
 pub mod exchange;
 pub mod exporter;
 pub mod http;
-mod internal;
+pub mod internal;
 pub mod ledger;
 pub mod notifier;
 pub mod order;

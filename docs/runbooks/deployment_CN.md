@@ -83,3 +83,9 @@ E2E 使用 `sigbot.e2e.test` 等 mock 域名、用例生成的证书和测试身
 Prometheus 通过上游 `prometheus.serverFiles.prometheus.yml.scrape_configs` 配置采集；`grafana.enabled` 提供 Controller 加九组件仪表盘。管理监听保持私网。[存储与 Bootstrap 边界](../architecture/overview_CN.md#deployment-contracts)与租户中间件分离。
 
 用 `make e2e-docker` / `make e2e-k8s` 验收，并核对[带日期的证据与缺口](../development/handover.md#acceptance)；渲染成功或平台健康不表示租户 Run 或 Hosted Login 全链通过。
+
+API 模板统一放在 `templates/api/`，按 config、bootstrap、storage、workload、network、gateway 分层，YAML 文件统一以 `http-` 或 `a2a-` 开头。Web Deployment、Service、HTTPRoute 分文件；HTTP 与 A2A 使用各自的受保护路由，A2A discovery 保持公开。业务入口仅使用 Envoy Gateway/HTTPRoute，旧 `sigbot.api.ingress` 配置与 Ingress 模板已移除。
+
+Redis 恢复资源是指向 Controller 所有脚本的符号链接，打包进平台 Redis 的 ConfigMap。业务 Redis 使用 CloudPirates Chart/Redis 官方镜像，Authguard 独立使用 Bitnami Redis；这个复用官方 redis-cli 的编排用于全集群地址变化后的恢复，保留节点 ID、槽位与数据，因此保留该必要资源。
+
+Authguard Redis 保持 Bitnami 7.0.14 Debian 11 r3 构建，固定为公开可获取的归档标签 `docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3`，Aliyun 配置也使用完整标签。原 `bitnami/redis-cluster:7.0.14` 短标签不可获取；归档镜像的后续生命周期/安全升级单独处理，本次不更换 Redis 版本或拓扑。

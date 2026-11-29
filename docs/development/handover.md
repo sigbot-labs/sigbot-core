@@ -6,6 +6,18 @@
 
 <a id="acceptance"></a>
 
+## 2026-11-29：API 模块与 Helm 模板收敛
+
+删除独立 `src/api/grpc` crate、workspace/lock 引用，将现有 Datafeed 内部 RPC 的 Provider、处理和测试归到 `sigbot-http` 的 `internal/`，保留实际在用的鉴权、事务和 relay 协议。
+删除旧 Ingress 模板与 values，API 模板统一为 `templates/api/{config,bootstrap,storage,workload,network,gateway}/`，使用 `http-*` 与 `a2a-*` 文件名；Deployment、Service、HTTPRoute、GatewayClass、EnvoyProxy 和 Gateway 按资源种类拆分。
+HTTP/A2A 使用独立受保护路由，discovery 保持公开；A2A 路由不再依赖 HTTP API 开关。三种 HTTP/A2A 启用组合与 global/aliyun 渲染均通过。
+
+Redis assets 是 Controller 恢复程序的符号链接，平台 CloudPirates/官方 Redis 的地址变更恢复确实依赖它，因此保留。Authguard 独立使用 Bitnami Redis；旧短镜像标签已不可拉取，固定到公开归档 `bitnamilegacy/redis-cluster:7.0.14-debian-11-r3`，实际镜像命令核对版本仍为 7.0.14。
+CI 46245226087 的完整构建与单测已通过，在镜像准备时因旧 Docker CLI 不支持 `image inspect --platform` 失败。现统一按 CLI 能力选择该参数并保留架构校验，镜像准备已越过该故障点；本地后续 mock 镜像构建遇到网络超时，未宣称其全流程通过。
+
+验证：HTTP API/主程序 all-targets 类型检查通过；HTTP/API 测试 6 PASS、2 个外部依赖测试保持忽略；CI 辅助测试 9 PASS，格式与部署渲染通过。本机原生编译显式使用已安装的 Xcode SDK，未写入仓库编译器配置。
+本节不将此前 2.3.2 完整 E2E 结果冒充本次代码的重跑；更新后的 PR CI 将重新构建并执行两种完整矩阵。
+
 ## 2026-11-29：Authguard 2.3.2 与个人菜单 MF
 
 Chart、官方 AuthN/AuthZ/Web 镜像及原生 Chart.lock 已固定为 2.3.2；延续默认随业务 Helm 部署和 E2E mock 域名。
@@ -162,7 +174,7 @@ pgcrypto 1.4、Timescale PG 18.6 / timescaledb 2.32.0、pgvector PG 18.7 / vecto
 PostgreSQL Chart 实例与官方 pgvector 镜像。两个扩展分别加载根 migration 的 `init.timescaledb.sql`、
 `init.vector.sql`；SQLite 校验内建 JSON、启用外键，不加载动态插件。
 
-中间件未修改的上游 tgz 直接位于正式 `charts/`，应用模板仅分 `std-api/a2a-api/controller`。
+中间件未修改的上游 tgz 直接位于正式 `charts/`，应用模板统一按 `api/` 的配置/初始化/存储/工作负载/网络/Gateway 层及独立 `controller/` 分域。
 九类租户组件由动态运行链拥有，不在静态 Chart 中定义。Case 顶层 config、测试目录、mock-common、
 镜像重复定义、项目 Helm 副本及指定 Python 安装/迁移入口已删除；三个 mock 各自拥有 source、
 Dockerfile、Compose、Helm。镜像矩阵唯一入口为 `util/images.py`，用例复用正式 Helm/Compose。
@@ -353,7 +365,7 @@ Handler/Repository、迁移、启动入口、部署及 Verifier。这是架构�
 | P0 Controller/中间件 | prepare/apply 已有实现；原真实集群证据仅 Datafeed/Strategy，没有四中间件+九组件完整链路 | `src/controller/src/worker/`；已注入 API endpoint，仍需 Controller lease RPC 和真实生命周期验收 |
 | P0 控制库/租户库 | MiddlewareTopology 将业务 storage 统一指向 TimescaleDB；API 的 wf_run 与租户数据库路由未统一 | `worker/middleware.rs`；需 API 内按租户路由控制库、交易 PG、时序 Timescale；不能伪造跨库原子事务 |
 | P0 时序存储 | bootstrap 安装扩展，但 mkt_event 迁移仍是普通 PG 表，没有 hypertable | `migration/20261031000000/postgres/init.ddl.sql`；扩展存在不等于分区、保留和时序表生命周期完成 |
-| P0 Datafeed | 已有 Binance/社交源与事件幂等；新增 gRPC 原子提交事件/Checkpoint/Outbox | `src/api/grpc/src/datafeed/`、`src/core/src/transport/`；Query/Compute 待迁移，IBKR conid/search 仍有限制 |
+| P0 Datafeed | 已有 Binance/社交源与事件幂等；新增 gRPC 原子提交事件/Checkpoint/Outbox | `src/api/http/src/internal/`、`src/core/src/transport/`；Query/Compute 待迁移，IBKR conid/search 仍有限制 |
 | P0 Evaluator | 已有历史事实/案例、LLM 和超参消息；案例按时间排序，不是语义向量召回 | `modules/evaluator/storage/postgres.rs`；通用 LangChain embedding 尚未接到这条路径，需价格窗口/特征、向量召回和模型质量验收 |
 | P0 成交通知/导出 | Notifier/Exporter 当前消费 notification/request、export/request，旧 E2E 由 Strategy 发起 | `src/component/{notifier,exporter}/src/`；缺默认订单执行事实订阅，不能把策略请求当成交结果 |
 | P0 Wallet 曲线 | 有不可变 journal/posting/ledger、当前余额/仓位和版本化组合；balance 是更新投影 | `modules/wallet/storage/postgres/{settlement,portfolio}.rs`；没有交易后 append 的历史余额/NAV 快照链，不能用当前余额替代历史曲线 |

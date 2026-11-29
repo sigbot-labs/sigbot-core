@@ -62,12 +62,6 @@ sigbot:
       storageClass: ''
       accessMode: ReadWriteOnce
       size: 10Gi
-    ingress:
-      enabled: false
-      className: ''
-      annotations: {}
-      hosts: []
-      tls: []
     gateway:
       enabled: false
       create: false
@@ -225,9 +219,9 @@ authguard:
           pullPolicy: IfNotPresent
   redis_cluster:
     image:
-      registry: docker.io/bitnami
-      repository: redis-cluster
-      tag: 7.0.14
+      registry: docker.io
+      repository: bitnamilegacy/redis-cluster
+      tag: 7.0.14-debian-11-r3
       pullPolicy: IfNotPresent
       digest: ''
     existingSecret: authguard-secrets

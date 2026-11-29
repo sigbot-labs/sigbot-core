@@ -97,7 +97,8 @@ class E2EImagesDefinitions:
         """Fetch missing build inputs through the required host mirror helper."""
         from util.docker import E2EDockerDeployer
 
-        engine = E2EDockerDeployer.Engine().arguments()
+        inspector = E2EDockerDeployer.Engine()
+        engine = inspector.arguments()
         helper = (
             Path(os.environ.get("MIRROR_PULL_HELPER", Path.home() / "mirror-pull.sh"))
             .expanduser()
@@ -111,15 +112,14 @@ class E2EImagesDefinitions:
                 else cls.platform
             )
             try:
-                process.command(
-                    engine + ["image", "inspect", "--platform", expected, reference]
-                )
+                cls.verify_local(process, inspector, reference, expected)
+                continue
             except RuntimeError:
                 if not helper.is_file():
                     process.command(
                         engine + ["pull", "--platform", expected, reference]
                     )
-                    cls.verify_local(process, engine, reference, expected)
+                    cls.verify_local(process, inspector, reference, expected)
                     continue
                 source_reference = reference
                 catalog = cls.catalog("global", overrides={})
@@ -202,22 +202,12 @@ class E2EImagesDefinitions:
                         ),
                     )
                     reference = resolved
-            cls.verify_local(process, engine, reference, expected)
+            cls.verify_local(process, inspector, reference, expected)
 
     @staticmethod
     def verify_local(process, engine, reference, expected):
-        actual = process.command(
-            engine
-            + [
-                "image",
-                "inspect",
-                "--format",
-                "{{.Os}}/{{.Architecture}}",
-                "--platform",
-                expected,
-                reference,
-            ]
-        ).strip()
+        metadata = engine.inspect_image(process, reference, expected)
+        actual = metadata["Os"] + "/" + metadata["Architecture"]
         if actual != expected:
             raise RuntimeError(f"image {reference} is {actual}; expected {expected}")
 
@@ -304,8 +294,8 @@ class E2EImagesDefinitions:
                 "envoyproxy_ratelimit:17b1956c",
             ),
             "AUTHGUARD_REDIS_IMAGE": (
-                "docker.io/bitnami/redis-cluster:7.0.14",
-                "bitnami_redis-cluster:7.0.14",
+                "docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3",
+                "bitnami_redis-cluster:7.0.14-debian-11-r3",
             ),
         }
 

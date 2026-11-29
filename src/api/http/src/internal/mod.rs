@@ -1,3 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-pub mod resource;
-pub mod workspace;
+
+mod datafeed;
+pub(crate) mod resource;
+pub mod server;
+pub(crate) mod workspace;

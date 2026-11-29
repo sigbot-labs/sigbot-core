@@ -183,7 +183,7 @@ Workflow 启动事务将图冻结到 `wf_run` 并置为 Controller 待处理状�
 ## 内部 gRPC 与数据库边界
 
 目标为 API Server 独占数据库连接；组件之间通过 MQTT，同步领域操作通过内部 gRPC。
-`src/api/grpc/` 是 API 进程内协议适配层，复用 Core Handler/Repository；
+`src/api/http/src/internal/` 是 API 进程内协议适配层，复用 Core Handler/Repository；
 `src/core/src/transport/` 统一拥有内部 protobuf 契约与传输，不含 SQL；当前不提供独立客户端 SDK。目前只接入 Datafeed
 Ingest/Relay，其余领域和 Datafeed Query 仍待迁移，见[验收缺口](../../../development/handover.md)。
 
