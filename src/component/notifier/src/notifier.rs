@@ -230,7 +230,9 @@ impl NotifierService {
         if let Err(error) = self.subscriptions.close().await {
             common_telemetry::error!(%error, "notification subscription close failed");
         }
-        self.handler.release_owner().await;
+        if let Err(error) = self.handler.release_owner().await {
+            common_telemetry::error!(%error, "notification delivery lease release failed");
+        }
         for client in self.clients.values() {
             if let Err(error) = client.close().await {
                 common_telemetry::error!(%error, "notification provider close failed");

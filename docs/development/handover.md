@@ -6,6 +6,16 @@
 
 <a id="acceptance"></a>
 
+## 2026-12-01：租户 API 方案与远端 E2E 修复
+
+[租户 API 实施方案](tenant-api-runtime-plan.md)明确平台/租户 API 的模块边界、Core DAO 所有权、Authguard 双向认证、短期 JWT 续约与九组件领域原子命令。该方案不代表独立 Tenant API 和九组件数据库路径迁移已经完成；Authguard 信任域及 WORKLOAD 的真实凭据来源仍待明确。平台入口已重命名为 `SigbotPlatformApiServer`，未保留旧名别名。
+
+上一轮 CI 46315609186 的编译/单测通过，Docker 因恢复夹具的自动子网不支持静态 IP 失败，Kubernetes 因 Notifier 关闭后数据库锁尚未释放而失败。分别修正为显式配置本用例网络子网，以及等待显式 advisory unlock/关闭连接。另在本地冷部署复现 AuthN 命中 PostgreSQL 初始化临时服务的健康检查问题，改为探测容器网络地址。
+
+本轮原生全目标构建、220 项工作区测试（另 63 ignored）、7 项 CI 辅助测试、Helm lint 与 Clippy correctness gate 通过；真实 PostgreSQL 的 Notifier 单 owner 接替/崩溃恢复连续 10 次通过。Docker 默认矩阵 `20261201114337` 为 13/13 PASS、37 张真实截图，产品浏览器另 8/8 PASS；后续 Kubernetes 专用探针配置的渲染复验 `20261201120751` 通过。
+
+Kubernetes `20261201121003` 的平台冷启动、发现与配置三组通过；两套 Redis/pgvector 主容器零重启就绪。Worker 生命周期阶段共享 8 GiB VM 内存与 3 GiB swap 耗尽、API 握手超时，按宿主健康要求中断并强制停止本用例容器、清理用例命名空间。这轮没有完整通过，不沿用旧轮次 PASS；完整新 head 复验交由隔离 PR CI。本轮临时 1 GiB swap 已停用删除，原有 2 GiB 保留；未重启/扩容 VM，未清理其他项目。
+
 ## 2026-11-29：HTTP 运行时、标准 Redis 和双 Provider 发现
 
 以下旧节保留当时的执行记录，不代表最新实现。Sigbot 业务 gRPC、protobuf 和独立监听已删除，Datafeed Ingest/Relay 使用同一 HTTP listener 的 POST/WebSocket；鉴权、事务与 broker 确认语义保留。

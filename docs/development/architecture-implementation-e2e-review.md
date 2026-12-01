@@ -1,6 +1,6 @@
 # 架构、实现与 E2E 审查
 
-审查日期：2026-11-29–30（UTC+08:00；reports 目录时间为 UTC）。范围：`docs/architecture` 中的中英总览、API/A2A、Controller、Messager、九组件文档及两张架构图；对应 Rust/前端、Docker/Helm、默认 E2E 矩阵与 `verifier/`。本报告区分已实现、实际执行证据、尚缺功能和保留设计，不把旧报告、渲染或 ignored 测试当作本轮完整验收。
+审查日期：2026-11-29–30，2026-12-01 结合远端 CI 失败证据补充复验（UTC+08:00；reports 目录时间为 UTC）。范围：`docs/architecture` 中的中英总览、API/A2A、Controller、Messager、九组件文档及两张架构图；对应 Rust/前端、Docker/Helm、默认 E2E 矩阵与 `verifier/`。本报告区分已实现、实际执行证据、尚缺功能和保留设计，不把旧报告、渲染或 ignored 测试当作本轮完整验收。
 
 当前不能宣称实现已完全满足全部架构目标。最主要的功能缺口是 API 独占数据库边界尚未完成；最主要的验收缺口是主链由 harness 预置运行状态/启动组件，尚未证明同一 Run 的 UI/API → Controller → 九组件闭环；全部 Live 外部协议、租户中间件全生命周期、网络隔离和灾难恢复也仍有范围差异。
 
@@ -39,6 +39,10 @@
 | F29 | Controller 实部署发现 serde_json 任意精度数字经 YAML values 序列化会改变类型，且 YAML 1.2 不识别 Chart 的 0755 文件模式；改用 Helm 支持的 JSON values，并转换 Kubernetes ConfigMap 的旧式八进制权限字段 | `kubernetes/redis.rs`、真实 Controller Redis 冷恢复场景 |
 | F30 | Redis Chart 资源归属校验补齐 managed-by，与 worker-target、middleware 一并校验，避免收养其他管理方资源 | `kubernetes/redis.rs` |
 | F31 | 100m CPU 的真实慢启动中，标准 liveness 在 Redis 初始化完成前重启容器；startup probe 复用 Chart 自带集群就绪脚本，避免 TCP 监听过早放行；保留 liveness/readiness 并给 10 秒执行期限，资源限额和恢复断言不变 | `kubernetes/redis.rs`，真实 Killing/liveness 事件验证 |
+| F32 | CI Docker 不允许在自动分配子网的网络上设置静态地址；Redis 恢复夹具在全部停止/断开后，仅重建自己的空网络，显式使用引擎已选择的子网，再执行换址 | `verifier/recovery_replay/s61_redis_cluster.py`，CI 46315609186 的实际 daemon 错误 |
+| F33 | CI Notifier 关闭后立即接替偶发失败：丢弃 PgConnection 不保证服务器已释放 session advisory lock；现等待显式 unlock 和连接关闭后返回，错误逐层报告 | `core/modules/notifier/{storage/postgres,handler/notifier}.rs`、`component/notifier/src/notifier.rs`；真实 PG 原契约连续 10/10 PASS |
+| F34 | 本地冷部署发现 Authguard PG 的 loopback healthcheck 命中初始化临时服务器，AuthN 提前启动并连接超时退出；改为探测容器网络地址，等待最终对外服务就绪 | case `deploy/authguard/docker-compose.yaml`；没有增加密码重试、旧版兼容或替代 IAM 实现 |
+| F35 | Kubernetes 冷部署复现平台/Authguard Redis 被 liveness 在集群组建中重启，以及 pgvector 的 1 秒探针超时导致初始化 Job 连接失败；为三者增加真实就绪命令的 startup probe 和有限执行期限，保留资源限额与恢复断言 | `deploy/helm/sigbot/values.yaml`、infra 真实渲染断言；新配置渲染报告 `20261201120751` PASS，冷部署失败报告 `20261201120106` 保留 |
 
 Authguard SDK 和 OTLP 使用的上游 gRPC 协议属于独立中间件能力；它们不是 Sigbot 的业务 gRPC API。没有通过删掉这些依赖弱化 IAM 或可观测性。
 
@@ -95,6 +99,8 @@ Authguard SDK 和 OTLP 使用的上游 gRPC 协议属于独立中间件能力；
 
 ## 本轮验证证据
 
+2026-12-01 的补充复验：Rust 220 PASS / 63 ignored、真实 Notifier PG 契约连续 10/10、CI 辅助 7 PASS、Helm lint 和 Clippy correctness gate 通过。Docker `20261201114337` 默认矩阵 13/13 PASS、37 张截图，产品浏览器 8/8 PASS；Kubernetes 专用探针配置的全渲染 `20261201120751` PASS。Kubernetes `20261201121003` 通过基础设施、发现和配置三组，随后共享 VM 内存及 swap 耗尽而中断；它不是完整 PASS。已清理本用例，回收临时 swap，完整新提交复验由隔离 PR CI 执行。以下是 2026-11-29–30 的历史本地证据，不能替代这轮远端结果。
+
 - Rust 全目标构建及全工作区测试通过：220 PASS（含文档测试），63 项显式忽略；忽略项不计作执行成功。7 项 CI 工作流/发布辅助测试和全工作区 Clippy correctness gate 通过；仍有已有 lint/上游未来兼容性警告，不称为零警告。HTTP 最后修改后 6 PASS、2 ignored 复验通过。
 - 部署/结构渲染：[`20261129154046/summary.md`](../../use-cases/marketpulse-autonomy-quantification/reports/20261129154046/summary.md)。只证明渲染范围。
 - Docker 首次部署报告 20261129162542 为 FAIL：共享 Colima 镜像盘触发 Kubelet GC，回收了新构建但尚未使用的镜像；以清理未使用构建缓存降低磁盘占用后重建。未主动删除正式命名镜像。
@@ -122,8 +128,8 @@ python3 use-cases/marketpulse-autonomy-quantification/runner.py --deployer kuber
 
 ## 待确认 TODO
 
-1. **T01：数据库边界。** API-only 是既定目标，无需重新确认方向。待确认的是迁移批次与原子命令的事务契约：建议先 Datafeed Query，再 Strategy Checkpoint/Effects，随后其余领域；不保留长期直连旁路。Logger 本地 SQLite WAL 的私有耐久边界应继续保留。
-2. **T02：已有 Redis 数据。** 全新 E2E 可用隔离空卷；已有 Redis 8/PVC/旧 selector 是否需要提供显式导出导入和停机迁移？建议保留拒绝自动破坏性替换，另交付迁移步骤。不能静默把 Redis 8 数据降到 7.0.14。
+1. **T01：数据库边界。** 2026-12-01 用户进一步确定独立 `SigbotTenantApiServer` 归口九组件的租户数据库操作，平台 `SigbotPlatformApiServer` 代理租户业务请求；方向无需再确认。目录迁移、原子命令与 Authguard 信任/续约契约见 [租户 API 方案](tenant-api-runtime-plan.md)。不得保留长期直连旁路；Logger 私有 SQLite WAL 的归属需与“全部 DB 操作”口径明确。
+2. **T02：已于 2026-12-01 明确取消兼容范围。** 用户确认项目尚未上线，不需要旧 Redis 数据、旧部署或旧接口的兼容逻辑及迁移工具。后续直接采用新结构与全新 E2E 环境；资源归属与租户隔离检查仍是安全契约，不属于版本兼容。
 3. **T03：多实例目标。** Controller 先保留数据库 claim + 注册发现，还是还需 leader election/任务分片/逐副本 RPC？Strategy/Evaluator 是否也要 HA 接管？此外 ControllerPostgresRepository::active_workflows 当前全环境/租户枚举，LIMIT 128 无分页；需确认平台级授权范围及大规模调度公平性。建议先确定实际故障接管语义，不能用注册列表代替所有权协议。
 4. **T04：Paper/Live 大开关。** 当前选择影响工作台视图和启动准入，已有 Run 保持冻结模式；是否另需平台级暂停/禁止实盘按钮？建议把“切换视图”和“停止/禁止既有 Live 工作”定义成明确业务操作，不能仅靠换色或本地偏好实现。
 5. **T05：验收交付范围。** E2E 规范目录迁移是已确认的结构缺口。待确认后续批次顺序：建议先补齐同一 Run 的 Controller 编排闭环，再做目录原子迁移、前置依赖声明、Live 外部 mock 链路和真实网络拒绝测试，再扩展支付/RAG/回测报告/通知导出；同时确认支持的 Python ABI，以便锁定科学计算依赖；全部保留跨机器可复现和统一入口。

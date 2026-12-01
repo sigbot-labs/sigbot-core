@@ -234,6 +234,19 @@ authguard:
       digest: ''
     existingSecret: authguard-secrets
     existingSecretPasswordKey: AUTHGUARD__CACHE__REDIS__PASSWORD
+    redis:
+      customStartupProbe: &redis_startup_probe
+        exec:
+          command: [sh, -c, /scripts/ping_readiness_local.sh 10]
+        initialDelaySeconds: 5
+        periodSeconds: 5
+        timeoutSeconds: 10
+        successThreshold: 1
+        failureThreshold: 60
+      livenessProbe:
+        timeoutSeconds: 10
+      readinessProbe:
+        timeoutSeconds: 10
   postgresql:
     image:
       registry: registry-1.docker.io
@@ -290,6 +303,11 @@ redis:
     enabled: true
     size: 8Gi
   redis:
+    customStartupProbe: *redis_startup_probe
+    livenessProbe:
+      timeoutSeconds: 10
+    readinessProbe:
+      timeoutSeconds: 10
     resources:
       requests:
         cpu: 25m
@@ -958,7 +976,7 @@ pgvector:
     - name: PGDATA
       value: /var/lib/postgresql/data/pgdata
     customReadinessProbe:
-      exec:
+      exec: &pgvector_health
         command:
         - pg_isready
         - -h
@@ -968,17 +986,16 @@ pgvector:
         - -d
         - sigbot
       initialDelaySeconds: 5
+      timeoutSeconds: 5
+    customStartupProbe:
+      exec: *pgvector_health
+      periodSeconds: 5
+      timeoutSeconds: 10
+      failureThreshold: 60
     customLivenessProbe:
-      exec:
-        command:
-        - pg_isready
-        - -h
-        - 127.0.0.1
-        - -U
-        - sigbot
-        - -d
-        - sigbot
+      exec: *pgvector_health
       initialDelaySeconds: 30
+      timeoutSeconds: 5
     command:
     - docker-entrypoint.sh
     args:

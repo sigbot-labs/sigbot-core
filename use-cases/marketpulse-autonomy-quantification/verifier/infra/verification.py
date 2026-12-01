@@ -239,6 +239,30 @@ class DeploymentVerifier:
         assert limits.get("cpu") and limits.get(
             "memory"
         ), "standard Redis chart must receive CPU/memory limits"
+        statefulsets = {
+            r["metadata"]["name"]: r
+            for r in yaml.safe_load_all(rendered)
+            if r and r.get("kind") == "StatefulSet"
+        }
+        for name in ("sigbot-redis", "sigbot-redis-cluster"):
+            container = statefulsets[name]["spec"]["template"]["spec"]["containers"][0]
+            startup = container.get("startupProbe", {})
+            command = startup.get("exec", {}).get("command", [])
+            assert command and "ping_readiness_local.sh" in command[-1], (
+                name,
+                "Redis startup must wait for the actual cluster",
+            )
+            assert startup["periodSeconds"] * startup["failureThreshold"] >= 150
+            assert all(
+                container[probe].get("timeoutSeconds", 1) >= 5
+                for probe in ("startupProbe", "livenessProbe", "readinessProbe")
+            ), (name, "Redis probes must permit throttled execution")
+        vector = statefulsets["sigbot-pgvector"]["spec"]["template"]["spec"]["containers"][0]
+        assert vector["startupProbe"]["exec"] == vector["readinessProbe"]["exec"]
+        assert all(
+            vector[probe].get("timeoutSeconds", 1) >= 5
+            for probe in ("startupProbe", "livenessProbe", "readinessProbe")
+        ), "pgvector probes must permit throttled execution"
 
     def validate_external_middleware(self):
         import yaml

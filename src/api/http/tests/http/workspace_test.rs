@@ -8,7 +8,7 @@ use sigbot_core::{
     config::config::{AppConfig, AppConfigProperties, StorageProvider},
     context::{authguard::AuthguardProvider, state::SigbotState},
 };
-use sigbot_http::http::{AxumHttpApi, IHttpApi};
+use sigbot_http::http::{IHttpApi, SigbotPlatformApiServer};
 use sigbot_types::Uuid;
 use std::{
     sync::Arc,
@@ -52,7 +52,7 @@ impl WorkspaceFixture {
         let pool = state.sqlite_pool().await?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
-        let router = AxumHttpApi::new(state.clone()).router(None, None);
+        let router = SigbotPlatformApiServer::new(state.clone()).router(None, None);
         let server = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
         });

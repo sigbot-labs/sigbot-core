@@ -39,7 +39,10 @@ impl DatafeedHttpApi {
         Router::new()
             .route(Self::AUTH_PATH, post(Self::ingest))
             .route("/internal/datafeed/relay", get(Self::relay))
-            .layer(tower_http::trace::TraceLayer::new_for_http().make_span_with(crate::http::AxumHttpApi::request_span))
+            .layer(
+                tower_http::trace::TraceLayer::new_for_http()
+                    .make_span_with(crate::http::SigbotPlatformApiServer::request_span),
+            )
             .with_state(Self {
                 state: Arc::new(state),
                 streams: Arc::new(tokio::sync::Semaphore::new(16)),

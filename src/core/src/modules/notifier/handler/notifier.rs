@@ -29,8 +29,8 @@ impl NotifierHandler {
         self.repository.acquire_owner(database_url).await
     }
 
-    pub async fn release_owner(&self) {
-        self.repository.release_owner().await;
+    pub async fn release_owner(&self) -> Result<()> {
+        self.repository.release_owner().await
     }
 
     pub async fn ensure_owner(&self) -> Result<()> {

@@ -27,11 +27,11 @@ pub trait IHttpApi: IProvider {
     ) -> Router;
 }
 
-pub struct AxumHttpApi {
+pub struct SigbotPlatformApiServer {
     state: SigbotState,
 }
 
-impl AxumHttpApi {
+impl SigbotPlatformApiServer {
     pub fn new(state: SigbotState) -> Self {
         Self { state }
     }
@@ -70,7 +70,7 @@ impl AxumHttpApi {
     }
 }
 
-impl IHttpApi for AxumHttpApi {
+impl IHttpApi for SigbotPlatformApiServer {
     fn router(
         &self,
         additional_router: Option<Router<SigbotState>>,
@@ -113,7 +113,7 @@ impl IHttpApi for AxumHttpApi {
 }
 
 #[async_trait]
-impl IProvider for AxumHttpApi {
+impl IProvider for SigbotPlatformApiServer {
     async fn close(&self) -> anyhow::Result<()> {
         Ok(())
     }

@@ -11,7 +11,7 @@ use sigbot_core::{
     config::config::{AppConfig, AppConfigProperties},
     context::{authguard::AuthguardProvider, state::SigbotState},
 };
-use sigbot_http::http::{AxumHttpApi, IHttpApi};
+use sigbot_http::http::{IHttpApi, SigbotPlatformApiServer};
 use sigbot_types::{
     datafeed::event::DatafeedEvent,
     messager::{
@@ -44,7 +44,7 @@ async fn invalid_workload_credentials_are_rejected_without_database_access() -> 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let server = tokio::spawn(async move {
-        axum::serve(listener, AxumHttpApi::new(state).router(None, None))
+        axum::serve(listener, SigbotPlatformApiServer::new(state).router(None, None))
             .await
             .unwrap()
     });
@@ -141,7 +141,7 @@ async fn http_configuration_and_ingestion_preserve_transactions() -> anyhow::Res
         tenant: Uuid::now_v7(),
     };
     let server = tokio::spawn(async move {
-        axum::serve(listener, AxumHttpApi::new(state).router(None, None))
+        axum::serve(listener, SigbotPlatformApiServer::new(state).router(None, None))
             .await
             .unwrap();
     });

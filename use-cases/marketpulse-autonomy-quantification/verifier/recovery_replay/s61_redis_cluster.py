@@ -170,6 +170,23 @@ class RedisRecovery:
                 )
                 for cid in ids:
                     self.run(["network", "disconnect", network, cid])
+                # Docker requires an explicitly configured subnet for static IPs.
+                # Recreate only this now-empty fixture network, retaining the
+                # engine-selected subnet and Compose ownership for cleanup.
+                self.run(["network", "rm", network])
+                self.run(
+                    [
+                        "network",
+                        "create",
+                        "--subnet",
+                        str(subnet),
+                        "--label",
+                        f"com.docker.compose.project={self.project}",
+                        "--label",
+                        "com.docker.compose.network=default",
+                        network,
+                    ]
+                )
                 for index, cid in enumerate(ids):
                     address = str(subnet.network_address + 50 + index)
                     self.run(

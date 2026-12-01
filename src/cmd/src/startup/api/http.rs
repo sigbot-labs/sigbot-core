@@ -28,7 +28,7 @@ use common_telemetry::error;
 use common_telemetry::info;
 use sigbot_core::config::config::get_config;
 use sigbot_core::context::state::SigbotState;
-use sigbot_http::http::AxumHttpApi;
+use sigbot_http::http::SigbotPlatformApiServer;
 use sigbot_http::http::{IHttpApi, MiddlewareFunction};
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -89,7 +89,7 @@ impl SigbotHttpStarter {
         context
             .register_if_absent::<dyn IHttpApi, _>("http-main", move || {
                 let state = http_state.clone();
-                async move { Ok(Arc::new(AxumHttpApi::new(state)) as Arc<dyn IHttpApi>) }
+                async move { Ok(Arc::new(SigbotPlatformApiServer::new(state)) as Arc<dyn IHttpApi>) }
             })
             .expect("HTTP API registration failed");
         let http = context

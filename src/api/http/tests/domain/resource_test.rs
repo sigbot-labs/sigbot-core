@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use sigbot_core::config::config::{AppConfig, AppConfigProperties, StorageProvider};
 use sigbot_core::context::authguard::AuthguardProvider;
 use sigbot_core::context::state::SigbotState;
-use sigbot_http::http::{AxumHttpApi, IHttpApi};
+use sigbot_http::http::{IHttpApi, SigbotPlatformApiServer};
 use sigbot_types::{domain::Domain, Uuid};
 use std::{
     sync::Arc,
@@ -92,7 +92,7 @@ async fn signed_context_enforces_domain_crud_and_tenant_boundaries() -> anyhow::
         config.authguard.clone(),
         Arc::new(HeaderAccessContextResolver::new(Fixture::KEY)?),
     ));
-    let router = AxumHttpApi::new(state).router(None, None);
+    let router = SigbotPlatformApiServer::new(state).router(None, None);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let fixture = Fixture {
         endpoint: format!("http://{}", listener.local_addr()?),

@@ -48,8 +48,15 @@ impl NotifierPostgresRepository {
         Ok(())
     }
 
-    pub async fn release_owner(&self) {
-        self.owner.lock().await.take();
+    pub async fn release_owner(&self) -> Result<()> {
+        if let Some(mut connection) = self.owner.lock().await.take() {
+            sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1,0))")
+                .bind(&self.identity.consumer)
+                .execute(&mut connection)
+                .await?;
+            connection.close().await?;
+        }
+        Ok(())
     }
 
     pub async fn ensure_owner(&self) -> Result<()> {
