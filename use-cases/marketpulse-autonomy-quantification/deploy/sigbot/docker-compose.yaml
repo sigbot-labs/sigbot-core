@@ -1,0 +1,217 @@
+# Inherit immutable production services; only case overrides live here.
+services:
+  postgres:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: storage}
+    networks: !override [default]
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${MARKETPULSE_POSTGRES_IMAGE:?select the image catalog}
+    ports: !override
+      - 127.0.0.1:${MARKETPULSE_POSTGRES_PORT:-15449}:5432
+    volumes: !override
+      - business-postgres-v1:/bitnami/postgresql
+    mem_limit: 1g
+    cpus: '1'
+  timescaledb:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: timescaledb}
+    networks: !override [default]
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${TIMESCALE_IMAGE:?select the image catalog}
+    ports: !override ['127.0.0.1:15450:5432']
+  pgvector:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: pgvector}
+    networks: !override [default]
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${PGVECTOR_IMAGE:?select the image catalog}
+    volumes: !override
+      - pgvector-v1:/var/lib/postgresql/data
+      - ../../../../migration/20261031000000/postgres/init.vector.sql:/docker-entrypoint-initdb.d/20-extension.sql:ro
+    ports: !override ['127.0.0.1:15451:5432']
+  redis:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: redis-0}
+    networks: !override [default]
+    hostname: redis
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${REDIS_IMAGE:?select the image catalog}
+    environment:
+      REDIS_NODES: redis redis-1 redis-2
+      REDIS_CLUSTER_REPLICAS: '0'
+      REDIS_CLUSTER_CREATOR: 'yes'
+    ports: !reset []
+    volumes: !reset []
+    mem_limit: 128m
+    cpus: '0.5'
+  redis-1:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: redis-1}
+    networks: !override [default]
+    hostname: redis-1
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${REDIS_IMAGE:?select the image catalog}
+    environment:
+      REDIS_NODES: redis redis-1 redis-2
+      REDIS_CLUSTER_REPLICAS: '0'
+      REDIS_CLUSTER_CREATOR: 'no'
+    ports: !reset []
+    volumes: !reset []
+    mem_limit: 128m
+    cpus: '0.5'
+  redis-2:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: redis-2}
+    networks: !override [default]
+    hostname: redis-2
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${REDIS_IMAGE:?select the image catalog}
+    environment:
+      REDIS_NODES: redis redis-1 redis-2
+      REDIS_CLUSTER_REPLICAS: '0'
+      REDIS_CLUSTER_CREATOR: 'no'
+    ports: !reset []
+    volumes: !reset []
+    mem_limit: 128m
+    cpus: '0.5'
+  etcd:
+    image: ${ETCD_IMAGE:?select the image catalog}
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: etcd}
+    profiles: !reset []
+    networks: !override [default]
+    volumes: !reset []
+    ports: !override ['127.0.0.1:12379:2379']
+    platform: ${ETCD_PLATFORM:-linux/amd64}
+    mem_limit: 192m
+  emqx:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: emqx}
+    environment: {ERL_AFLAGS: "${E2E_EMQX_ERL_AFLAGS:-}"}
+    networks: !override [default]
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${MARKETPULSE_EMQX_IMAGE:?select the image catalog}
+    ports: !override
+      - 127.0.0.1:18883:1883
+    volumes: !override
+      - emqx-data:/opt/emqx/data
+    mem_limit: 1g
+    cpus: '1'
+  minio:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: minio}
+    networks: !override [default]
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${MARKETPULSE_MINIO_IMAGE:?select the image catalog}
+    ports: !override
+      - 127.0.0.1:19000:9000
+    volumes: !override
+      - minio-data:/data
+    mem_limit: 512m
+    cpus: '0.5'
+  jaeger:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: jaeger}
+    networks: !override [default]
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${JAEGER_IMAGE:?select the image catalog}
+    ports: !override
+      - 127.0.0.1:19686:16686
+      - 127.0.0.1:14317:4317
+    volumes: !reset []
+    mem_limit: 512m
+    cpus: '0.5'
+  prometheus:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: prometheus}
+    networks: !override [default]
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${PROMETHEUS_IMAGE:?select the image catalog}
+    ports: !override
+      - 127.0.0.1:19090:9090
+    volumes: !override
+      - ../../.runtime/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+    mem_limit: 256m
+    cpus: '0.5'
+  web:
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: web}
+    networks: !override [default]
+    platform: linux/amd64
+    profiles: !reset []
+    image: ${SIGBOT_WEB_IMAGE:?select the image catalog}
+    ports: !override
+      - 127.0.0.1:15173:8080
+    volumes: !reset []
+    mem_limit: 128m
+    cpus: '0.5'
+  sigbot-migrate:
+    profiles: [migration]
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: migrate}
+    platform: linux/amd64
+    image: ${SIGBOT_IMAGE:?select the image catalog}
+    environment: {SIGBOT__STORAGE__POSTGRES__HOST: postgres}
+    depends_on: !reset {}
+  sigbot-runtime:
+    profiles: [runtime]
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: api}
+    platform: linux/amd64
+    image: ${SIGBOT_IMAGE:?select image catalog}
+    env_file: !reset []
+    environment: !reset {}
+    depends_on: !reset {}
+    volumes: !reset []
+    ports: !reset []
+    networks: !reset []
+  sigbot-api:
+    profiles: [platform]
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: api}
+    platform: linux/amd64
+    image: ${SIGBOT_IMAGE:?select image catalog}
+    env_file: !override ["${MARKETPULSE_PLATFORM_ENV:?initialize the case environment}"]
+    environment:
+      SIGBOT__STORAGE__POSTGRES__HOST: postgres
+      SIGBOT__MGMT__OTEL__ENABLED: 'true'
+      SIGBOT__MGMT__OTEL__ENDPOINT: http://jaeger:4317
+      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://sigbot-api:9000
+    ports: !override ['127.0.0.1:${MARKETPULSE_PLATFORM_PORT:-19470}:9000']
+    depends_on: !override
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: !override [default]
+    volumes: !override ['../../.runtime/platform.yaml:/app/config/sigbot.yaml:ro']
+    mem_limit: 512m
+    cpus: '0.5'
+  sigbot-controller:
+    deploy: {replicas: 2}
+    profiles: [platform]
+    extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: controller}
+    platform: linux/amd64
+    image: ${SIGBOT_IMAGE:?select image catalog}
+    env_file: !override ["${MARKETPULSE_PLATFORM_ENV:?initialize the case environment}"]
+    environment:
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__REGISTRY__TTL_SECONDS: "6"
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ADVERTISE_ENDPOINT: http://sigbot-controller:9091
+      SIGBOT__AUTHGUARD__SERVICE_ENV: ${MARKETPULSE_CONTROLLER_ENV:-e2e-platform}
+      SIGBOT__STORAGE__POSTGRES__HOST: postgres
+      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://sigbot-api:9000
+      SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__ENABLED: 'true'
+      SIGBOT__MGMT__OTEL__ENABLED: 'true'
+      SIGBOT__MGMT__OTEL__ENDPOINT: http://jaeger:4317
+    depends_on: !override
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: !override [default]
+    volumes: !override ['../../.runtime/platform.yaml:/app/config/sigbot.yaml:ro']
+    group_add: !reset []
+    mem_limit: 256m
+    cpus: '0.5'
+volumes:
+  timescaledb-v1: {}
+  pgvector-v1: {}
+  runtime-data: {}
+  business-postgres-v1:
+    name: sigbot-marketpulse-business-postgres-pg18-v1
+  emqx-data: {}
+  minio-data: {}
+
+networks:
+  default: {}

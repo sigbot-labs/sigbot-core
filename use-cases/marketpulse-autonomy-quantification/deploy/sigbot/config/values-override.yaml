@@ -1,0 +1,208 @@
+fullnameOverride: sigbot
+authguard:
+  enabled: true
+  envoy_gateway:
+    enabled: true
+    deployment:
+      replicas: 1
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+    ext_authz:
+      enabled: true
+      gateway:
+        create: false
+      authnRoute:
+        enabled: true
+  authguard:
+    authn:
+      replicaCount: 1
+      disruptionBudget:
+        enabled: false
+    authz:
+      disruptionBudget:
+        enabled: false
+    web:
+      replicaCount: 1
+      route:
+        enabled: true
+  redis_cluster:
+    cluster:
+      nodes: 3
+      replicas: 0
+    redis:
+      resources:
+        requests:
+          cpu: 25m
+          memory: 32Mi
+        limits:
+          cpu: 300m
+          memory: 128Mi
+  postgresql:
+    primary:
+      persistence:
+        enabled: false
+      resources:
+        requests:
+          cpu: 25m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
+      livenessProbe:
+        timeoutSeconds: 5
+      readinessProbe:
+        timeoutSeconds: 5
+global:
+  systemNamespace: e2e-sigbot-system
+middleware:
+  postgres:
+    enabled: true
+  redis:
+    enabled: true
+  minio:
+    enabled: true
+  prometheus:
+    enabled: true
+  emqx:
+    enabled: true
+    username: marketpulse
+  jaeger:
+    enabled: true
+  etcd:
+    enabled: true
+secrets:
+  existingSecret: marketpulse-runtime
+  workerExistingSecret: marketpulse-runtime
+sigbot:
+  api:
+    gateway:
+      namespace: ''
+    protocols:
+      a2a:
+        enabled: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  controller:
+    workerNamespacePrefix: e2e-sigbot-t
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    replicaCount: 2
+    discovery:
+      provider: Etcd
+      namespace: sigbot.discovery
+      ttlSeconds: 6
+postgres:
+  auth:
+    existingSecret: marketpulse-runtime
+  primary:
+    persistence:
+      enabled: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+redis:
+  persistence:
+    enabled: true
+    size: 128Mi
+  redis:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 32Mi
+      limits:
+        cpu: 300m
+        memory: 128Mi
+  cluster:
+    nodes: 3
+    replicas: 0
+emqx:
+  replicaCount: 1
+  envFromSecret: marketpulse-runtime-emqx
+  persistence:
+    enabled: false
+minio:
+  existingSecret: marketpulse-runtime-minio
+  persistence:
+    enabled: false
+prometheus:
+  server:
+    persistentVolume:
+      enabled: false
+  configmapReload:
+    prometheus:
+      enabled: false
+grafana:
+  enabled: false
+pgvector:
+  auth:
+    existingSecret: marketpulse-runtime
+  primary:
+    persistence:
+      enabled: false
+      mountPath: /var/lib/postgresql/data
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+timescaledb:
+  curlImage:
+    pullPolicy: IfNotPresent
+  secrets:
+    credentialsSecretName: marketpulse-runtime-timescaledb
+  persistentVolumes:
+    data:
+      enabled: false
+    wal:
+      enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  patroni:
+    postgresql:
+      pg_hba:
+      - host all all 127.0.0.1/32 md5
+      - host all all ::1/128 md5
+      - local     all             postgres                              peer
+      - local     all             all                                   md5
+      - hostnossl all,replication all                all                reject
+      - hostssl   all             all                127.0.0.1/32       md5
+      - hostssl   all             all                ::1/128            md5
+      - hostssl   replication     standby            all                md5
+      - hostssl   all             all                all                md5
+etcd:
+  replicaCount: 1
+  persistence:
+    enabled: false
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 192Mi

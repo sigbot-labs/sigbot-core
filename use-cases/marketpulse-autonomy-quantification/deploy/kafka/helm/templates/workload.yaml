@@ -1,0 +1,71 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: kafka}
+      annotations:
+        {{- if .Values.existingSecret }}
+        checksum/secret: {{ toJson (lookup "v1" "Secret" .Release.Namespace .Values.existingSecret) | sha256sum }}
+        {{- end }}
+        checksum/config: {{ toJson .Values.configuration | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 1000}
+      containers:
+        - name: kafka
+          image: {{ required "select image using E2EImagesDefinitions" .Values.image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          {{- with .Values.args }}
+          args: {{ toJson . }}
+          {{- end }}
+          {{- if .Values.env }}
+          env:
+            {{- range .Values.env }}
+            - name: {{ .name }}
+              {{- if .valueFrom }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "bootstrap existingSecret before installation" $.Values.existingSecret }}
+                  key: {{ .valueFrom.secretKeyRef.key }}
+              {{- else }}
+              value: {{ tpl .value $ | quote }}
+              {{- end }}
+            {{- end }}
+          {{- end }}
+          resources: {{ toJson .Values.resources }}
+          {{- if .Values.ports }}
+          readinessProbe:
+            tcpSocket: {port: {{ (index .Values.ports 0).targetPort }}}
+            periodSeconds: 2
+          {{- end }}
+          {{- if or .Values.dataMount .Values.configuration }}
+          volumeMounts:
+            {{- if .Values.dataMount }}
+            - {name: data, mountPath: {{ .Values.dataMount }}}
+            {{- end }}
+            {{- if .Values.configuration }}
+            - {name: configuration, mountPath: {{ .Values.configurationMount }}, readOnly: true}
+            {{- end }}
+          {{- end }}
+      {{- if or .Values.dataMount .Values.configuration }}
+      volumes:
+        {{- if .Values.dataMount }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+        {{- if .Values.configuration }}
+        - name: configuration
+          configMap: {name: {{ .Release.Name }}}
+        {{- end }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ .Release.Name }}}
+spec:
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}}
+  ports: {{ toJson .Values.ports }}

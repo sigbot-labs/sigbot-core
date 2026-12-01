@@ -1,0 +1,7 @@
+image: ''
+imagePullPolicy: IfNotPresent
+existingSecret: marketpulse-runtime
+tlsSecret: marketpulse-market-tls
+resources:
+  requests: {cpu: 25m, memory: 32Mi}
+  limits: {cpu: 300m, memory: 128Mi}

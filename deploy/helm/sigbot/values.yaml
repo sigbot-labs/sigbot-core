@@ -1,0 +1,1048 @@
+global:
+  systemNamespace: sigbot-system
+  imageSource: global
+  imageRegistry: ''
+  imagePullSecrets: []
+  storageClass: ''
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  podLabels: {}
+  authguard:
+    themeConfigMap: '{{ .Release.Name }}-authguard-theme-{{ .Values.global.authguard.themeRevision
+      }}'
+    themeRevision: '3'
+  security:
+    allowInsecureImages: true
+sigbot:
+  extraEnv: []
+  sigbot-config: "server:\n  host: 0.0.0.0\n  port: 9000\nmgmt:\n  enabled: true\n\
+    \  host: 0.0.0.0\n  port: 9001\n  health:\n    liveness_path: /_/livez\n    readiness_path:\
+    \ /_/healthz\n  metrics:\n    enabled: true\n    path: /metrics\nlogging:\n  mode:\
+    \ JSON\n  level: INFO\nstorage:\n  provider: Postgres\n  postgres:\n    host:\
+    \ sigbot-postgres\n    port: 5432\n    username: sigbot\n    password: ''\n  \
+    \  database: sigbot\ncache:\n  provider: Redis\n  redis:\n    nodes:\n    - redis://sigbot-redis:6379\n\
+    \    password: ''\nauthguard:\n  provider: signed_header\n  oauth: null\nservices:\n\
+    \  platform:\n    api:\n      http: {}\n      a2a:\n        enabled: true\n  \
+    \      bind_address: 0.0.0.0:9003\n        public_url: ''\n    controller:\n \
+    \     workers:\n        enabled: true\n        cpu_millis: 1000\n        memory_mb:\
+    \ 512\n        pids_limit: 64\n  component:\n    messager:\n      provider: MQTT\n\
+    \      properties:\n        mqtt_timeout: '30'\n        mqtt_qos: '1'\n      \
+    \  mqtt_clean_start: 'false'\n      secrets:\n        mqtt_password_secret: mqtt_password\n\
+    \    exchange: {}\n    datafeed: {}\n    evaluator: {}\n    strategy:\n      run_mode:\
+    \ V2\n    order: {}\n    wallet: {}\n    exporter: {}\n    logger: {}\n    notifier:\
+    \ {}\n    backtest: {}\n"
+  image: &id001
+    registry: ghcr.io/wl4g
+    repository: sigbot
+    tag: 1.0.0
+    digest: ''
+    pullPolicy: IfNotPresent
+  api:
+    enabled: true
+    replicaCount: 1
+    service:
+      type: ClusterIP
+      port: 9000
+    protocols:
+      http:
+        enabled: true
+        port: 9000
+      a2a:
+        enabled: true
+        port: 9003
+        publicUrl: ''
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+    persistence:
+      storageClass: ''
+      accessMode: ReadWriteOnce
+      size: 10Gi
+    gateway:
+      enabled: false
+      create: false
+      name: authguard
+      className: authguard
+      controllerName: gateway.envoyproxy.io/gatewayclass-controller
+      envoyDeploymentName: ''
+      listenerPort: 8443
+      tlsSecretName: ''
+      authguardService: ''
+      accessManagement:
+        enabled: true
+      namespace: ''
+      hostnames: []
+  controller:
+    enabled: true
+    workerNamespacePrefix: sigbot-t
+    tenantIds: []
+    replicaCount: 1
+    image: *id001
+    scope:
+      principalId: workflow-controller
+      env: ''
+    workerResources:
+      cpuMillis: 1000
+      memoryMb: 512
+      pidsLimit: 64
+    serviceAccount:
+      create: true
+      annotations: {}
+      name: ''
+    rbac:
+      create: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+    middleware:
+      redis:
+        image: docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3
+        resources:
+          cpu_millis: 500
+          memory_mb: 512
+          storage_gb: 8
+      pgvector:
+        image: docker.io/pgvector/pgvector:pg18
+        resources:
+          cpu_millis: 1000
+          memory_mb: 2048
+          storage_gb: 20
+      timescaledb:
+        image: docker.io/timescale/timescaledb-ha@sha256:98f88217cb7be56655f842d9920f90d0b4893b67b3463f93084548b433ed5c93
+        resources:
+          cpu_millis: 1000
+          memory_mb: 2048
+          storage_gb: 50
+      emqx:
+        image: docker.io/emqx/emqx:6.3.2
+        resources:
+          cpu_millis: 1000
+          memory_mb: 1024
+          storage_gb: 20
+      postgres:
+        image: registry-1.docker.io/bitnami/postgresql:latest
+        resources:
+          cpu_millis: 1000
+          memory_mb: 2048
+          storage_gb: 20
+    discovery:
+      provider: Redis
+      namespace: sigbot.discovery
+      ttlSeconds: 30
+  web:
+    enabled: true
+    replicaCount: 1
+    image:
+      registry: ghcr.io/wl4g
+      repository: sigbot-web
+      tag: 1.0.0
+      digest: ''
+      pullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 20m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+middleware:
+  postgres:
+    enabled: true
+    external:
+      host: ''
+      port: 5432
+  redis:
+    enabled: true
+    external:
+      nodes: []
+  emqx:
+    enabled: true
+    external:
+      host: ''
+      port: 1883
+    username: sigbot
+  minio:
+    enabled: true
+    external:
+      endpoint: ''
+  jaeger:
+    enabled: true
+    external:
+      endpoint: ''
+  prometheus:
+    enabled: true
+    external:
+      url: ''
+  etcd:
+    enabled: false
+secrets:
+  provider: kubernetes
+  existingSecret: sigbot-runtime
+  workerExistingSecret: sigbot-workers
+  revision: '1'
+authguard:
+  enabled: true
+  theme:
+    files: files/authguard-theme/*
+  authguard:
+    authn:
+      image:
+        repository: ghcr.io/wl4g/authguard
+        tag: 2.3.2
+        pullPolicy: IfNotPresent
+    authz:
+      networkPolicy:
+        apiPodSelector:
+          app.kubernetes.io/name: envoy
+      image:
+        repository: ghcr.io/wl4g/authguard
+        tag: 2.3.2
+        pullPolicy: IfNotPresent
+    web:
+      image:
+        repository: ghcr.io/wl4g/authguard-web
+        tag: 2.3.2
+        pullPolicy: IfNotPresent
+  envoy_gateway:
+    global:
+      images:
+        envoyGateway:
+          image: docker.io/envoyproxy/gateway:v1.9.0
+          pullPolicy: IfNotPresent
+        envoyProxy:
+          image: docker.io/envoyproxy/envoy:distroless-v1.36.4
+          pullPolicy: IfNotPresent
+        ratelimit:
+          image: docker.io/envoyproxy/ratelimit:17b1956c
+          pullPolicy: IfNotPresent
+  redis_cluster:
+    image:
+      registry: docker.io
+      repository: bitnamilegacy/redis-cluster
+      tag: 7.0.14-debian-11-r3
+      pullPolicy: IfNotPresent
+      digest: ''
+    existingSecret: authguard-secrets
+    existingSecretPasswordKey: AUTHGUARD__CACHE__REDIS__PASSWORD
+    redis:
+      customStartupProbe: &redis_startup_probe
+        exec:
+          command: [sh, -c, /scripts/ping_readiness_local.sh 10]
+        initialDelaySeconds: 5
+        periodSeconds: 5
+        timeoutSeconds: 10
+        successThreshold: 1
+        failureThreshold: 60
+      livenessProbe:
+        timeoutSeconds: 10
+      readinessProbe:
+        timeoutSeconds: 10
+  postgresql:
+    image:
+      registry: registry-1.docker.io
+      repository: bitnami/postgresql
+      tag: latest
+      digest: ''
+    auth:
+      existingSecret: authguard-secrets
+      secretKeys:
+        adminPasswordKey: AUTHGUARD__STORAGE__POSTGRES__PASSWORD
+        userPasswordKey: AUTHGUARD__STORAGE__POSTGRES__PASSWORD
+  secrets:
+    provider: kubernetes
+    kubernetes:
+      existingSecret: authguard-secrets
+postgres:
+  fullnameOverride: sigbot-postgres
+  image:
+    registry: registry-1.docker.io
+    repository: bitnami/postgresql
+    tag: latest
+    digest: ''
+  auth:
+    username: sigbot
+    database: sigbot
+    existingSecret: sigbot-runtime
+    secretKeys:
+      adminPasswordKey: POSTGRES_PASSWORD
+      userPasswordKey: POSTGRES_PASSWORD
+  primary:
+    persistence:
+      enabled: true
+      size: 20Gi
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+redis:
+  fullnameOverride: sigbot-redis
+  image:
+    registry: docker.io
+    repository: bitnamilegacy/redis-cluster
+    tag: 7.0.14-debian-11-r3
+    pullPolicy: IfNotPresent
+  existingSecret: sigbot-runtime
+  existingSecretPasswordKey: REDIS_PASSWORD
+  cluster:
+    nodes: 6
+    replicas: 1
+  persistence:
+    enabled: true
+    size: 8Gi
+  redis:
+    customStartupProbe: *redis_startup_probe
+    livenessProbe:
+      timeoutSeconds: 10
+    readinessProbe:
+      timeoutSeconds: 10
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  serviceAccount:
+    create: false
+  volumePermissions:
+    enabled: false
+  metrics:
+    enabled: false
+emqx:
+  fullnameOverride: sigbot-emqx
+  replicaCount: 1
+  image:
+    repository: docker.io/emqx/emqx
+    tag: 6.3.2
+    pullPolicy: IfNotPresent
+  envFromSecret: sigbot-runtime-emqx
+  emqxConfig:
+    EMQX_DURABLE_SESSIONS__ENABLE: 'true'
+    EMQX_DURABLE_SESSIONS__MESSAGE_RETENTION_PERIOD: 7d
+    EMQX_MQTT__SESSION_EXPIRY_INTERVAL: 7d
+    EMQX_AUTHENTICATION__1__MECHANISM: jwt
+    EMQX_AUTHENTICATION__1__USE_JWKS: 'false'
+    EMQX_AUTHENTICATION__1__ALGORITHM: hmac-based
+    EMQX_AUTHENTICATION__1__FROM: password
+    EMQX_AUTHENTICATION__1__VERIFY_CLAIMS:
+      username: ${username}
+    EMQX_AUTHORIZATION__NO_MATCH: deny
+  persistence:
+    enabled: true
+    size: 8Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+minio:
+  fullnameOverride: sigbot-minio
+  mode: standalone
+  replicas: 1
+  existingSecret: sigbot-runtime-minio
+  image:
+    repository: quay.io/minio/minio
+    tag: RELEASE.2025-04-22T22-12-26Z
+    pullPolicy: IfNotPresent
+  persistence:
+    enabled: true
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  users: []
+prometheus:
+  fullnameOverride: sigbot-prometheus
+  alertmanager:
+    enabled: false
+  kube-state-metrics:
+    enabled: false
+  prometheus-node-exporter:
+    enabled: false
+  prometheus-pushgateway:
+    enabled: false
+  server:
+    fullnameOverride: sigbot-prometheus
+    persistentVolume:
+      enabled: true
+      size: 10Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    image:
+      repository: docker.io/prom/prometheus
+      tag: v3.2.1
+    global:
+      scrape_interval: 15s
+    service:
+      servicePort: 9090
+  serverFiles:
+    prometheus.yml:
+      scrape_configs:
+      - job_name: sigbot-platform
+        static_configs:
+        - targets:
+          - sigbot-server:9001
+          - sigbot-controller:9001
+  configmapReload:
+    prometheus:
+      image:
+        repository: quay.io/prometheus-operator/prometheus-config-reloader
+        tag: v0.95.2
+grafana:
+  fullnameOverride: sigbot-grafana
+  enabled: true
+  admin:
+    existingSecret: sigbot-runtime
+    userKey: GRAFANA_ADMIN_USER
+    passwordKey: GRAFANA_ADMIN_PASSWORD
+  persistence:
+    enabled: true
+    size: 5Gi
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        url: http://sigbot-prometheus:9090
+        isDefault: true
+  dashboards:
+    default:
+      backtest:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*backtest.*\\\"\
+          })\", \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n      \"\
+          title\": \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n \
+          \   {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"ops\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(rate(sigbot_trading_orders_total[5m]))\
+          \ by (status)\", \"legendFormat\": \"{{status}} /s\", \"refId\": \"A\"}],\n\
+          \      \"title\": \"Simulated order outcomes\",\n      \"type\": \"timeseries\"\
+          \n    },\n    {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\"\
+          : \"prometheus\"},\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"\
+          short\"}, \"overrides\": []},\n      \"gridPos\": {\"h\": 8, \"w\": 24,\
+          \ \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"options\": {\"legend\"\
+          : {\"calcs\": [\"lastNotNull\"], \"displayMode\": \"table\", \"placement\"\
+          : \"bottom\", \"showLegend\": true}, \"tooltip\": {\"mode\": \"multi\",\
+          \ \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\": \"sum(sigbot_system_queue_backlog{queue_name=~\\\
+          \"backtest.*|replay.*|matching.*\\\"}) by (queue_name)\", \"legendFormat\"\
+          : \"{{queue_name}}\", \"refId\": \"A\"}],\n      \"title\": \"Replay and\
+          \ matching backlog\",\n      \"type\": \"timeseries\"\n    }\n  ],\n  \"\
+          refresh\": \"30s\",\n  \"schemaVersion\": 39,\n  \"tags\": [\"sigbot\",\
+          \ \"backtest\"],\n  \"templating\": {\"list\": [{\"allValue\": \".*\", \"\
+          current\": {\"text\": \"All\", \"value\": \"$__all\"}, \"datasource\": {\"\
+          type\": \"prometheus\", \"uid\": \"prometheus\"}, \"definition\": \"label_values(up,\
+          \ namespace)\", \"includeAll\": true, \"label\": \"Namespace\", \"name\"\
+          : \"namespace\", \"query\": {\"query\": \"label_values(up, namespace)\"\
+          , \"refId\": \"PrometheusVariableQueryEditor-VariableQuery\"}, \"refresh\"\
+          : 1, \"type\": \"query\"}]},\n  \"time\": {\"from\": \"now-6h\", \"to\"\
+          : \"now\"},\n  \"timezone\": \"browser\",\n  \"title\": \"Sigbot / Backtest\"\
+          ,\n  \"uid\": \"sigbot-backtest\",\n  \"version\": 1\n}\n"
+      datafeed:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*datafeed.*\\\"\
+          })\", \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n      \"\
+          title\": \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n \
+          \   {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"eps\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(rate(sigbot_datafeed_messages_total[5m]))\
+          \ by (source,type)\", \"legendFormat\": \"{{source}} / {{type}}\", \"refId\"\
+          : \"A\"}],\n      \"title\": \"Ingested market events\",\n      \"type\"\
+          : \"timeseries\"\n    },\n    {\n      \"datasource\": {\"type\": \"prometheus\"\
+          , \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"defaults\": {\"unit\"\
+          : \"s\"}, \"overrides\": []},\n      \"gridPos\": {\"h\": 8, \"w\": 24,\
+          \ \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"options\": {\"legend\"\
+          : {\"calcs\": [\"lastNotNull\"], \"displayMode\": \"table\", \"placement\"\
+          : \"bottom\", \"showLegend\": true}, \"tooltip\": {\"mode\": \"multi\",\
+          \ \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\": \"histogram_quantile(0.95,\
+          \ sum(rate(sigbot_datafeed_processing_duration_seconds_bucket[5m])) by (le,source,type))\"\
+          , \"legendFormat\": \"{{source}} / {{type}}\", \"refId\": \"A\"}],\n   \
+          \   \"title\": \"Ingestion p95 latency\",\n      \"type\": \"timeseries\"\
+          \n    }\n  ],\n  \"refresh\": \"30s\",\n  \"schemaVersion\": 39,\n  \"tags\"\
+          : [\"sigbot\", \"datafeed\"],\n  \"templating\": {\"list\": [{\"allValue\"\
+          : \".*\", \"current\": {\"text\": \"All\", \"value\": \"$__all\"}, \"datasource\"\
+          : {\"type\": \"prometheus\", \"uid\": \"prometheus\"}, \"definition\": \"\
+          label_values(up, namespace)\", \"includeAll\": true, \"label\": \"Namespace\"\
+          , \"name\": \"namespace\", \"query\": {\"query\": \"label_values(up, namespace)\"\
+          , \"refId\": \"PrometheusVariableQueryEditor-VariableQuery\"}, \"refresh\"\
+          : 1, \"type\": \"query\"}]},\n  \"time\": {\"from\": \"now-6h\", \"to\"\
+          : \"now\"},\n  \"timezone\": \"browser\",\n  \"title\": \"Sigbot / Datafeed\"\
+          ,\n  \"uid\": \"sigbot-datafeed\",\n  \"version\": 1\n}\n"
+      evaluator:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*evaluator.*\\\"\
+          })\", \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n      \"\
+          title\": \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n \
+          \   {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"short\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(sigbot_system_active_connections{component=\\\
+          \"evaluator\\\"})\", \"legendFormat\": \"connections\", \"refId\": \"A\"\
+          }],\n      \"title\": \"Evaluator connections\",\n      \"type\": \"timeseries\"\
+          \n    },\n    {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\"\
+          : \"prometheus\"},\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"\
+          short\"}, \"overrides\": []},\n      \"gridPos\": {\"h\": 8, \"w\": 24,\
+          \ \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"options\": {\"legend\"\
+          : {\"calcs\": [\"lastNotNull\"], \"displayMode\": \"table\", \"placement\"\
+          : \"bottom\", \"showLegend\": true}, \"tooltip\": {\"mode\": \"multi\",\
+          \ \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\": \"sum(sigbot_system_queue_backlog{queue_name=~\\\
+          \"evaluator.*|evaluation.*\\\"}) by (queue_name)\", \"legendFormat\": \"\
+          {{queue_name}}\", \"refId\": \"A\"}],\n      \"title\": \"Evaluation backlog\"\
+          ,\n      \"type\": \"timeseries\"\n    }\n  ],\n  \"refresh\": \"30s\",\n\
+          \  \"schemaVersion\": 39,\n  \"tags\": [\"sigbot\", \"evaluator\"],\n  \"\
+          templating\": {\"list\": [{\"allValue\": \".*\", \"current\": {\"text\"\
+          : \"All\", \"value\": \"$__all\"}, \"datasource\": {\"type\": \"prometheus\"\
+          , \"uid\": \"prometheus\"}, \"definition\": \"label_values(up, namespace)\"\
+          , \"includeAll\": true, \"label\": \"Namespace\", \"name\": \"namespace\"\
+          , \"query\": {\"query\": \"label_values(up, namespace)\", \"refId\": \"\
+          PrometheusVariableQueryEditor-VariableQuery\"}, \"refresh\": 1, \"type\"\
+          : \"query\"}]},\n  \"time\": {\"from\": \"now-6h\", \"to\": \"now\"},\n\
+          \  \"timezone\": \"browser\",\n  \"title\": \"Sigbot / Evaluator\",\n  \"\
+          uid\": \"sigbot-evaluator\",\n  \"version\": 1\n}\n"
+      exporter:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*exporter.*\\\"\
+          })\", \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n      \"\
+          title\": \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n \
+          \   {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"short\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(sigbot_system_queue_backlog{queue_name=~\\\
+          \"export.*\\\"}) by (queue_name)\", \"legendFormat\": \"{{queue_name}}\"\
+          , \"refId\": \"A\"}],\n      \"title\": \"Export backlog\",\n      \"type\"\
+          : \"timeseries\"\n    },\n    {\n      \"datasource\": {\"type\": \"prometheus\"\
+          , \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"defaults\": {\"unit\"\
+          : \"short\"}, \"overrides\": []},\n      \"gridPos\": {\"h\": 8, \"w\":\
+          \ 24, \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"options\": {\"legend\"\
+          : {\"calcs\": [\"lastNotNull\"], \"displayMode\": \"table\", \"placement\"\
+          : \"bottom\", \"showLegend\": true}, \"tooltip\": {\"mode\": \"multi\",\
+          \ \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\": \"sum(increase(kube_pod_container_status_restarts_total{namespace=~\\\
+          \"$namespace\\\",pod=~\\\".*exporter.*\\\"}[1h])) by (pod)\", \"legendFormat\"\
+          : \"{{pod}}\", \"refId\": \"A\"}],\n      \"title\": \"Exporter restarts\"\
+          ,\n      \"type\": \"timeseries\"\n    }\n  ],\n  \"refresh\": \"30s\",\n\
+          \  \"schemaVersion\": 39,\n  \"tags\": [\"sigbot\", \"exporter\"],\n  \"\
+          templating\": {\"list\": [{\"allValue\": \".*\", \"current\": {\"text\"\
+          : \"All\", \"value\": \"$__all\"}, \"datasource\": {\"type\": \"prometheus\"\
+          , \"uid\": \"prometheus\"}, \"definition\": \"label_values(up, namespace)\"\
+          , \"includeAll\": true, \"label\": \"Namespace\", \"name\": \"namespace\"\
+          , \"query\": {\"query\": \"label_values(up, namespace)\", \"refId\": \"\
+          PrometheusVariableQueryEditor-VariableQuery\"}, \"refresh\": 1, \"type\"\
+          : \"query\"}]},\n  \"time\": {\"from\": \"now-6h\", \"to\": \"now\"},\n\
+          \  \"timezone\": \"browser\",\n  \"title\": \"Sigbot / Exporter\",\n  \"\
+          uid\": \"sigbot-exporter\",\n  \"version\": 1\n}\n"
+      logger:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*logger.*\\\"})\"\
+          , \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n      \"title\"\
+          : \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n    {\n \
+          \     \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"short\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(sigbot_system_queue_backlog{queue_name=~\\\
+          \"log.*|archive.*\\\"}) by (queue_name)\", \"legendFormat\": \"{{queue_name}}\"\
+          , \"refId\": \"A\"}],\n      \"title\": \"Durable log backlog\",\n     \
+          \ \"type\": \"timeseries\"\n    },\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"unit\": \"short\"}, \"overrides\": []},\n      \"gridPos\"\
+          : {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"\
+          options\": {\"legend\": {\"calcs\": [\"lastNotNull\"], \"displayMode\":\
+          \ \"table\", \"placement\": \"bottom\", \"showLegend\": true}, \"tooltip\"\
+          : {\"mode\": \"multi\", \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\"\
+          : \"sum(increase(kube_pod_container_status_restarts_total{namespace=~\\\"\
+          $namespace\\\",pod=~\\\".*logger.*\\\"}[1h])) by (pod)\", \"legendFormat\"\
+          : \"{{pod}}\", \"refId\": \"A\"}],\n      \"title\": \"Log service restarts\"\
+          ,\n      \"type\": \"timeseries\"\n    }\n  ],\n  \"refresh\": \"30s\",\n\
+          \  \"schemaVersion\": 39,\n  \"tags\": [\"sigbot\", \"logger\"],\n  \"templating\"\
+          : {\"list\": [{\"allValue\": \".*\", \"current\": {\"text\": \"All\", \"\
+          value\": \"$__all\"}, \"datasource\": {\"type\": \"prometheus\", \"uid\"\
+          : \"prometheus\"}, \"definition\": \"label_values(up, namespace)\", \"includeAll\"\
+          : true, \"label\": \"Namespace\", \"name\": \"namespace\", \"query\": {\"\
+          query\": \"label_values(up, namespace)\", \"refId\": \"PrometheusVariableQueryEditor-VariableQuery\"\
+          }, \"refresh\": 1, \"type\": \"query\"}]},\n  \"time\": {\"from\": \"now-6h\"\
+          , \"to\": \"now\"},\n  \"timezone\": \"browser\",\n  \"title\": \"Sigbot\
+          \ / Log service\",\n  \"uid\": \"sigbot-logger\",\n  \"version\": 1\n}\n"
+      notifier:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*notifier.*\\\"\
+          })\", \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n      \"\
+          title\": \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n \
+          \   {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"short\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(sigbot_system_queue_backlog{queue_name=~\\\
+          \"notif.*\\\"}) by (queue_name)\", \"legendFormat\": \"{{queue_name}}\"\
+          , \"refId\": \"A\"}],\n      \"title\": \"Notification backlog\",\n    \
+          \  \"type\": \"timeseries\"\n    },\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"unit\": \"short\"}, \"overrides\": []},\n      \"gridPos\"\
+          : {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"\
+          options\": {\"legend\": {\"calcs\": [\"lastNotNull\"], \"displayMode\":\
+          \ \"table\", \"placement\": \"bottom\", \"showLegend\": true}, \"tooltip\"\
+          : {\"mode\": \"multi\", \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\"\
+          : \"sum(increase(kube_pod_container_status_restarts_total{namespace=~\\\"\
+          $namespace\\\",pod=~\\\".*notifier.*\\\"}[1h])) by (pod)\", \"legendFormat\"\
+          : \"{{pod}}\", \"refId\": \"A\"}],\n      \"title\": \"Notifier restarts\"\
+          ,\n      \"type\": \"timeseries\"\n    }\n  ],\n  \"refresh\": \"30s\",\n\
+          \  \"schemaVersion\": 39,\n  \"tags\": [\"sigbot\", \"notifier\"],\n  \"\
+          templating\": {\"list\": [{\"allValue\": \".*\", \"current\": {\"text\"\
+          : \"All\", \"value\": \"$__all\"}, \"datasource\": {\"type\": \"prometheus\"\
+          , \"uid\": \"prometheus\"}, \"definition\": \"label_values(up, namespace)\"\
+          , \"includeAll\": true, \"label\": \"Namespace\", \"name\": \"namespace\"\
+          , \"query\": {\"query\": \"label_values(up, namespace)\", \"refId\": \"\
+          PrometheusVariableQueryEditor-VariableQuery\"}, \"refresh\": 1, \"type\"\
+          : \"query\"}]},\n  \"time\": {\"from\": \"now-6h\", \"to\": \"now\"},\n\
+          \  \"timezone\": \"browser\",\n  \"title\": \"Sigbot / Notifier\",\n  \"\
+          uid\": \"sigbot-notifier\",\n  \"version\": 1\n}\n"
+      strategy:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*strategy.*\\\"\
+          })\", \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n      \"\
+          title\": \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n \
+          \   {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"ops\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(rate(sigbot_strategy_executions_total[5m]))\
+          \ by (strategy_id,status)\", \"legendFormat\": \"{{strategy_id}} / {{status}}\"\
+          , \"refId\": \"A\"}],\n      \"title\": \"Strategy executions\",\n     \
+          \ \"type\": \"timeseries\"\n    },\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"unit\": \"s\"}, \"overrides\": []},\n      \"gridPos\": {\"\
+          h\": 8, \"w\": 24, \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"options\"\
+          : {\"legend\": {\"calcs\": [\"lastNotNull\"], \"displayMode\": \"table\"\
+          , \"placement\": \"bottom\", \"showLegend\": true}, \"tooltip\": {\"mode\"\
+          : \"multi\", \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\": \"histogram_quantile(0.95,\
+          \ sum(rate(sigbot_strategy_execution_duration_seconds_bucket[5m])) by (le,strategy_id,mode))\"\
+          , \"legendFormat\": \"{{strategy_id}} / {{mode}}\", \"refId\": \"A\"}],\n\
+          \      \"title\": \"Execution p95 latency\",\n      \"type\": \"timeseries\"\
+          \n    },\n    {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\"\
+          : \"prometheus\"},\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"\
+          short\"}, \"overrides\": []},\n      \"gridPos\": {\"h\": 8, \"w\": 24,\
+          \ \"x\": 0, \"y\": 20},\n      \"id\": 4,\n      \"options\": {\"legend\"\
+          : {\"calcs\": [\"lastNotNull\"], \"displayMode\": \"table\", \"placement\"\
+          : \"bottom\", \"showLegend\": true}, \"tooltip\": {\"mode\": \"multi\",\
+          \ \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\": \"sum(sigbot_strategy_active_count)\
+          \ by (strategy_id,status)\", \"legendFormat\": \"{{strategy_id}} / {{status}}\"\
+          , \"refId\": \"A\"}],\n      \"title\": \"Active strategies\",\n      \"\
+          type\": \"timeseries\"\n    }\n  ],\n  \"refresh\": \"30s\",\n  \"schemaVersion\"\
+          : 39,\n  \"tags\": [\"sigbot\", \"strategy\"],\n  \"templating\": {\"list\"\
+          : [{\"allValue\": \".*\", \"current\": {\"text\": \"All\", \"value\": \"\
+          $__all\"}, \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          }, \"definition\": \"label_values(up, namespace)\", \"includeAll\": true,\
+          \ \"label\": \"Namespace\", \"name\": \"namespace\", \"query\": {\"query\"\
+          : \"label_values(up, namespace)\", \"refId\": \"PrometheusVariableQueryEditor-VariableQuery\"\
+          }, \"refresh\": 1, \"type\": \"query\"}]},\n  \"time\": {\"from\": \"now-6h\"\
+          , \"to\": \"now\"},\n  \"timezone\": \"browser\",\n  \"title\": \"Sigbot\
+          \ / Strategy\",\n  \"uid\": \"sigbot-strategy\",\n  \"version\": 1\n}\n"
+      controller:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*controller.*\\\
+          \"})\", \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n     \
+          \ \"title\": \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n\
+          \    {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"short\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(sigbot_system_active_connections{component=\\\
+          \"controller\\\"})\", \"legendFormat\": \"connections\", \"refId\": \"A\"\
+          }],\n      \"title\": \"Controller connections\",\n      \"type\": \"timeseries\"\
+          \n    },\n    {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\"\
+          : \"prometheus\"},\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"\
+          short\"}, \"overrides\": []},\n      \"gridPos\": {\"h\": 8, \"w\": 24,\
+          \ \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"options\": {\"legend\"\
+          : {\"calcs\": [\"lastNotNull\"], \"displayMode\": \"table\", \"placement\"\
+          : \"bottom\", \"showLegend\": true}, \"tooltip\": {\"mode\": \"multi\",\
+          \ \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\": \"sum(kube_deployment_status_replicas_available{namespace=~\\\
+          \"$namespace\\\",deployment=~\\\"sigbot-.*\\\"}) by (deployment)\", \"legendFormat\"\
+          : \"{{deployment}}\", \"refId\": \"A\"}],\n      \"title\": \"Workflow worker\
+          \ availability\",\n      \"type\": \"timeseries\"\n    }\n  ],\n  \"refresh\"\
+          : \"30s\",\n  \"schemaVersion\": 39,\n  \"tags\": [\"sigbot\", \"controller\"\
+          ],\n  \"templating\": {\"list\": [{\"allValue\": \".*\", \"current\": {\"\
+          text\": \"All\", \"value\": \"$__all\"}, \"datasource\": {\"type\": \"prometheus\"\
+          , \"uid\": \"prometheus\"}, \"definition\": \"label_values(up, namespace)\"\
+          , \"includeAll\": true, \"label\": \"Namespace\", \"name\": \"namespace\"\
+          , \"query\": {\"query\": \"label_values(up, namespace)\", \"refId\": \"\
+          PrometheusVariableQueryEditor-VariableQuery\"}, \"refresh\": 1, \"type\"\
+          : \"query\"}]},\n  \"time\": {\"from\": \"now-6h\", \"to\": \"now\"},\n\
+          \  \"timezone\": \"browser\",\n  \"title\": \"Sigbot / Controller\",\n \
+          \ \"uid\": \"sigbot-controller\",\n  \"version\": 1\n}\n"
+      order:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*order.*\\\"})\"\
+          , \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n      \"title\"\
+          : \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n    {\n \
+          \     \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"ops\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(rate(sigbot_trading_orders_total[5m]))\
+          \ by (side,status)\", \"legendFormat\": \"{{side}} / {{status}}\", \"refId\"\
+          : \"A\"}],\n      \"title\": \"Order outcomes\",\n      \"type\": \"timeseries\"\
+          \n    },\n    {\n      \"datasource\": {\"type\": \"prometheus\", \"uid\"\
+          : \"prometheus\"},\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"\
+          short\"}, \"overrides\": []},\n      \"gridPos\": {\"h\": 8, \"w\": 24,\
+          \ \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"options\": {\"legend\"\
+          : {\"calcs\": [\"lastNotNull\"], \"displayMode\": \"table\", \"placement\"\
+          : \"bottom\", \"showLegend\": true}, \"tooltip\": {\"mode\": \"multi\",\
+          \ \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\": \"sum(rate(sigbot_trading_volume[5m]))\
+          \ by (symbol,side)\", \"legendFormat\": \"{{symbol}} / {{side}}\", \"refId\"\
+          : \"A\"}],\n      \"title\": \"Trading volume\",\n      \"type\": \"timeseries\"\
+          \n    }\n  ],\n  \"refresh\": \"30s\",\n  \"schemaVersion\": 39,\n  \"tags\"\
+          : [\"sigbot\", \"order\"],\n  \"templating\": {\"list\": [{\"allValue\"\
+          : \".*\", \"current\": {\"text\": \"All\", \"value\": \"$__all\"}, \"datasource\"\
+          : {\"type\": \"prometheus\", \"uid\": \"prometheus\"}, \"definition\": \"\
+          label_values(up, namespace)\", \"includeAll\": true, \"label\": \"Namespace\"\
+          , \"name\": \"namespace\", \"query\": {\"query\": \"label_values(up, namespace)\"\
+          , \"refId\": \"PrometheusVariableQueryEditor-VariableQuery\"}, \"refresh\"\
+          : 1, \"type\": \"query\"}]},\n  \"time\": {\"from\": \"now-6h\", \"to\"\
+          : \"now\"},\n  \"timezone\": \"browser\",\n  \"title\": \"Sigbot / Order\"\
+          ,\n  \"uid\": \"sigbot-order\",\n  \"version\": 1\n}\n"
+      wallet:
+        json: "{\n  \"annotations\": {\"list\": []},\n  \"editable\": true,\n  \"\
+          graphTooltip\": 1,\n  \"panels\": [\n    {\n      \"datasource\": {\"type\"\
+          : \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\": {\"\
+          defaults\": {\"mappings\": [], \"thresholds\": {\"mode\": \"absolute\",\
+          \ \"steps\": [{\"color\": \"red\"}, {\"color\": \"green\", \"value\": 1}]}},\
+          \ \"overrides\": []},\n      \"gridPos\": {\"h\": 4, \"w\": 24, \"x\": 0,\
+          \ \"y\": 0},\n      \"id\": 1,\n      \"options\": {\"colorMode\": \"value\"\
+          , \"graphMode\": \"area\", \"justifyMode\": \"auto\", \"orientation\": \"\
+          auto\", \"reduceOptions\": {\"calcs\": [\"lastNotNull\"], \"fields\": \"\
+          \", \"values\": false}, \"textMode\": \"auto\"},\n      \"targets\": [{\"\
+          expr\": \"sum(up{namespace=~\\\"$namespace\\\",pod=~\\\".*wallet.*\\\"})\"\
+          , \"legendFormat\": \"ready targets\", \"refId\": \"A\"}],\n      \"title\"\
+          : \"Ready scrape targets\",\n      \"type\": \"stat\"\n    },\n    {\n \
+          \     \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"\
+          },\n      \"fieldConfig\": {\"defaults\": {\"unit\": \"short\"}, \"overrides\"\
+          : []},\n      \"gridPos\": {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 4},\n\
+          \      \"id\": 2,\n      \"options\": {\"legend\": {\"calcs\": [\"lastNotNull\"\
+          ], \"displayMode\": \"table\", \"placement\": \"bottom\", \"showLegend\"\
+          : true}, \"tooltip\": {\"mode\": \"multi\", \"sort\": \"desc\"}},\n    \
+          \  \"targets\": [{\"expr\": \"sum(sigbot_system_queue_backlog{queue_name=~\\\
+          \"wallet.*|ledger.*|portfolio.*\\\"}) by (queue_name)\", \"legendFormat\"\
+          : \"{{queue_name}}\", \"refId\": \"A\"}],\n      \"title\": \"Ledger projection\
+          \ backlog\",\n      \"type\": \"timeseries\"\n    },\n    {\n      \"datasource\"\
+          : {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\n      \"fieldConfig\"\
+          : {\"defaults\": {\"unit\": \"short\"}, \"overrides\": []},\n      \"gridPos\"\
+          : {\"h\": 8, \"w\": 24, \"x\": 0, \"y\": 12},\n      \"id\": 3,\n      \"\
+          options\": {\"legend\": {\"calcs\": [\"lastNotNull\"], \"displayMode\":\
+          \ \"table\", \"placement\": \"bottom\", \"showLegend\": true}, \"tooltip\"\
+          : {\"mode\": \"multi\", \"sort\": \"desc\"}},\n      \"targets\": [{\"expr\"\
+          : \"sum(sigbot_system_active_connections{component=\\\"wallet\\\"})\", \"\
+          legendFormat\": \"connections\", \"refId\": \"A\"}],\n      \"title\": \"\
+          Wallet connections\",\n      \"type\": \"timeseries\"\n    }\n  ],\n  \"\
+          refresh\": \"30s\",\n  \"schemaVersion\": 39,\n  \"tags\": [\"sigbot\",\
+          \ \"wallet\"],\n  \"templating\": {\"list\": [{\"allValue\": \".*\", \"\
+          current\": {\"text\": \"All\", \"value\": \"$__all\"}, \"datasource\": {\"\
+          type\": \"prometheus\", \"uid\": \"prometheus\"}, \"definition\": \"label_values(up,\
+          \ namespace)\", \"includeAll\": true, \"label\": \"Namespace\", \"name\"\
+          : \"namespace\", \"query\": {\"query\": \"label_values(up, namespace)\"\
+          , \"refId\": \"PrometheusVariableQueryEditor-VariableQuery\"}, \"refresh\"\
+          : 1, \"type\": \"query\"}]},\n  \"time\": {\"from\": \"now-6h\", \"to\"\
+          : \"now\"},\n  \"timezone\": \"browser\",\n  \"title\": \"Sigbot / Wallet\"\
+          ,\n  \"uid\": \"sigbot-wallet\",\n  \"version\": 1\n}\n"
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+      - name: default
+        orgId: 1
+        folder: Sigbot
+        type: file
+        disableDeletion: false
+        options:
+          path: /var/lib/grafana/dashboards/default
+  image:
+    registry: docker.io/grafana
+    repository: grafana
+    tag: 13.3.1-distroless
+    digest: ''
+  downloadDashboardsImage:
+    registry: docker.io/curlimages
+    repository: curl
+    tag: 8.23.0
+    digest: ''
+  testFramework:
+    image:
+      registry: docker.io/bats
+      repository: bats
+      tag: 1.14.0
+      digest: ''
+  initChownData:
+    image:
+      registry: docker.io/library
+      repository: busybox
+      tag: 1.38.0
+      digest: ''
+jaeger:
+  fullnameOverride: sigbot-jaeger
+  provisionDataStore:
+    cassandra: false
+    elasticsearch: false
+    kafka: false
+  allInOne:
+    enabled: true
+    image:
+      repository: docker.io/jaegertracing/all-in-one
+      tag: 1.64.0
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    extraEnv:
+    - name: COLLECTOR_OTLP_ENABLED
+      value: 'true'
+    - name: MEMORY_MAX_TRACES
+      value: '10000'
+    - name: GOMEMLIMIT
+      value: 384MiB
+    service:
+      headless: false
+  storage:
+    type: memory
+  agent:
+    enabled: false
+  collector:
+    enabled: false
+  query:
+    enabled: false
+pgvector:
+  fullnameOverride: sigbot-pgvector
+  enabled: true
+  image:
+    registry: docker.io
+    repository: pgvector/pgvector
+    tag: pg18
+    digest: ''
+  auth:
+    username: sigbot
+    database: sigbot
+    existingSecret: sigbot-runtime
+    usePasswordFiles: false
+    secretKeys:
+      adminPasswordKey: PGVECTOR_PASSWORD
+      userPasswordKey: PGVECTOR_PASSWORD
+  postgresqlDataDir: /var/lib/postgresql/data/pgdata
+  primary:
+    persistence:
+      enabled: true
+      mountPath: /var/lib/postgresql
+      size: 20Gi
+    podSecurityContext:
+      enabled: true
+      fsGroup: 999
+    containerSecurityContext:
+      enabled: true
+      runAsUser: 999
+      runAsGroup: 999
+      readOnlyRootFilesystem: false
+    extraEnvVars:
+    - name: POSTGRES_DB
+      value: sigbot
+    - name: PGDATA
+      value: /var/lib/postgresql/data/pgdata
+    customReadinessProbe:
+      exec: &pgvector_health
+        command:
+        - pg_isready
+        - -h
+        - 127.0.0.1
+        - -U
+        - sigbot
+        - -d
+        - sigbot
+      initialDelaySeconds: 5
+      timeoutSeconds: 5
+    customStartupProbe:
+      exec: *pgvector_health
+      periodSeconds: 5
+      timeoutSeconds: 10
+      failureThreshold: 60
+    customLivenessProbe:
+      exec: *pgvector_health
+      initialDelaySeconds: 30
+      timeoutSeconds: 5
+    command:
+    - docker-entrypoint.sh
+    args:
+    - postgres
+timescaledb:
+  enabled: true
+  fullnameOverride: sigbot-timescaledb
+  replicaCount: 1
+  image:
+    repository: timescale/timescaledb-ha
+    tag: pg18
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+  persistentVolumes:
+    data:
+      enabled: true
+      size: 50Gi
+  secrets:
+    credentialsSecretName: sigbot-runtime-timescaledb
+  patroni:
+    kubernetes:
+      leader_label_value: master
+etcd:
+  fullnameOverride: sigbot-etcd
+  replicaCount: 3
+  image:
+    registry: docker.io
+    repository: bitnamilegacy/etcd
+    tag: 3.6.4-debian-12-r3
+  auth:
+    rbac:
+      create: true
+      existingSecret: sigbot-runtime
+      existingSecretPasswordKey: ETCD_ROOT_PASSWORD
+  persistence:
+    enabled: true
+    size: 8Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
