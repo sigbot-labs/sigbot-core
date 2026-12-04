@@ -105,7 +105,7 @@ jobs:
         id: k3s
         if: ${{ !cancelled() && steps.e2e-build.outcome == 'success' && steps.docker-cleanup.outcome == 'success' }}
         run: |
-          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644
+          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644 --disable=traefik --disable=gateway-api-crd
           kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml wait --for=condition=Ready node --all --timeout=180s
           echo 'KUBECONFIG=/etc/rancher/k3s/k3s.yaml' >> "$GITHUB_ENV"
       - name: Run the Marketpulse Kubernetes E2E matrix
