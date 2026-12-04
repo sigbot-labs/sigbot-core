@@ -67,11 +67,11 @@ AWS/GCP/Vault 使用 `bootstrap/setup-secret-{aws,gcp,vault}.sh`，共同遵循 
 
 ## 部署设置
 
-Authguard 是默认启用的独立中间件依赖：`authguard.enabled=true` 随平台 Release 安装 AuthN、AuthZ、Web、Envoy Gateway 及专属 PostgreSQL/Redis，不嵌入 Sigbot 进程，也不复制 IAM 表。上游子 Chart 与平台共用 Release Namespace（默认 `sigbot-system`）；Authguard 凭据单独由 `--authguard-secret-file` bootstrap，API Adapter 通过 Secret 引用共享 AuthZ 签名密钥。已有外部 Authguard 时才显式设置 `authguard.enabled=false`，并向 Bootstrap 传 `--external-authguard`，配置对应 Gateway、验证器及 Secret 引用。
+Authguard 作为独立中间件 Release 管理。业务 Chart 通过 `authguard-middleware` 别名固定 2.3.5，普通业务发布保持 `authguard-middleware.enabled=false`。显式安装中间件时启用该开关并关闭业务工作负载，先 bootstrap 独立 Secret，再原子等待就绪。E2E 在用例命名空间中分别拥有 `sigbot-authguard` 与 `sigbot` 两个 Release；平台只引用签名 Secret，业务升级不会拥有、升级或删除 IAM 工作负载。
 
-`sigbot.api.gateway.hostnames`、`authguard.authguard.authn.applications` 和 AuthN/Web 路由配置为同源。登录 `/auth/login`、账户安全 `/auth/account/security` 与静态主题资源由 Gateway 转发到 Authguard Web；认证协议由 AuthN 处理。业务页右上角 `Access Management` 打开同源 `/principals`，IAM 的 Principal/Policy 页面和管理 API 由 Gateway 转到真实 Authguard 服务。管理 API 仍要求 Authguard 管理凭据，登录会话不自动等于管理权限。
+`sigbot.api.gateway.hostnames`、`authguard-middleware.authguard.authn.applications` 和 AuthN/Web 路由配置为同源。登录 `/auth/login`、账户安全 `/auth/account/security` 与静态主题资源由 Gateway 转发到 Authguard Web；认证协议由 AuthN 处理。业务页右上角 `Access Management` 打开同源 `/principals`，IAM 的 Principal/Policy 页面和管理 API 由 Gateway 转到真实 Authguard 服务。管理 API 仍要求 Authguard 管理凭据，登录会话不自动等于管理权限。
 
-需要平台拥有 TLS Gateway 时，设置 `sigbot.api.gateway.{enabled,create}=true`、`tlsSecretName`、`className`、`name`，并关闭上游 `authguard.envoy_gateway.ext_authz.gateway.create`，统一使用同一 Gateway 名称。接入已有 Gateway 时保持 `create=false`。主题通过 `authguard.theme.files` 指定 Chart 内的 CSS/静态文件，`global.authguard.themeConfigMap` 和 `themeRevision` 控制挂载与更新；默认 `files/authguard-theme/sigbot.css` 只影响 `sigbot` Application。修改不可变主题资源时需递增 `themeRevision`，主题配置仍独立于 IAM 逻辑。Authguard 2.3.2 官方 Web 提供 /auth/assets/authguard-remoteEntry.js；同一入口还提供独立个人菜单项，Host 回调拥有设置、导航和退出生命周期，菜单专属 Shadow 样式保持紧凑中英与图标呈现；
+需要平台拥有 TLS Gateway 时，设置 `sigbot.api.gateway.{enabled,create}=true`、`tlsSecretName`、`className`、`name`，并关闭上游 `authguard-middleware.envoy_gateway.ext_authz.gateway.create`，统一使用同一 Gateway 名称。接入已有 Gateway 时保持 `create=false`。主题通过 `authguard-middleware.theme.files` 指定 Chart 内的 CSS/静态文件，`global.authguard.themeConfigMap` 和 `themeRevision` 控制挂载与更新；默认 `files/authguard-theme/sigbot.css` 只影响 `sigbot` Application。修改不可变主题资源时需递增 `themeRevision`，主题配置仍独立于 IAM 逻辑。Authguard 2.3.5 官方 Web 提供 /auth/assets/authguard-remoteEntry.js；同一入口还提供独立个人菜单项，Host 回调拥有设置、导航和退出生命周期，菜单专属 Shadow 样式保持紧凑中英与图标呈现；
 Sigbot 通过 ESM Module Federation 懒加载并共享 React 19.3.0 单例。访问管理替换工作区主体，
 保留业务 Header；远程侧栏/页面使用 Shadow DOM 隔离，语言/主题由 Host 受控 props 同步。
 /auth/management/api/* 重写至独立 AuthZ API，/api/* 继续归 Sigbot。

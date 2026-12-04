@@ -4,131 +4,61 @@ on:
     types: [closed]
 concurrency:
   group: sigbot-release
+  queue: max
   cancel-in-progress: false
 permissions:
   contents: read
 defaults:
   run:
     shell: bash
+env:
+  REGISTRY: ghcr.io/sigbot-labs
+  IMAGE_NAME: sigbot-core
 jobs:
   prepare:
     if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == github.event.repository.default_branch
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
-      epoch: ${{ steps.version.outputs.epoch }}
+      published: ${{ steps.version.outputs.published }}
+      dirty_tag: ${{ steps.source.outputs.dirty_tag }}
+      dirty_chart_version: ${{ steps.source.outputs.dirty_chart_version }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify the merged tree and latest PR CI
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/release-source.py --verify-ci
       - name: Derive immutable release version
         id: version
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: python3 .github/scripts/release-version.py
-  images:
-    name: Rebuild images (${{ matrix.arch }})
-    needs: prepare
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
-    permissions:
-      contents: read
-      actions: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: amd64, platform: linux/amd64, runner: ubuntu-24.04 }
-          - { arch: arm64, platform: linux/arm64, runner: ubuntu-24.04-arm }
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Rebuild runtime from the merge commit
-        id: runtime
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/docker/Dockerfile
-          platforms: ${{ matrix.platform }}
-          build-args: |
-            RUST_BUILDER_IMAGE=docker.io/library/rust:1.99.1-slim
-            BUILD_COMMIT_ID=${{ github.event.pull_request.merge_commit_sha }}
-            BUILD_TAG=${{ needs.prepare.outputs.version }}
-            SOURCE_DATE_EPOCH=${{ needs.prepare.outputs.epoch }}
-          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/sigbot,push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=sigbot-runtime-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=sigbot-runtime-${{ matrix.arch }},ignore-error=true
-      - name: Rebuild web from the merge commit
-        id: web
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: web/deploy/Dockerfile
-          platforms: ${{ matrix.platform }}
-          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/sigbot-web,push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=sigbot-web-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=sigbot-web-${{ matrix.arch }},ignore-error=true
-      - name: Export immutable image digests and binaries
-        env:
-          RUNTIME_DIGEST: ${{ steps.runtime.outputs.digest }}
-          WEB_DIGEST: ${{ steps.web.outputs.digest }}
-          ARCH: ${{ matrix.arch }}
-          REGISTRY: ghcr.io/${{ github.repository_owner }}
-        run: |
-          mkdir -p dist/digests/runtime dist/digests/web dist/bin
-          touch "dist/digests/runtime/${RUNTIME_DIGEST#sha256:}" "dist/digests/web/${WEB_DIGEST#sha256:}"
-          docker pull "${REGISTRY}/sigbot@${RUNTIME_DIGEST}"
-          docker run --rm --entrypoint /usr/local/bin/sigbot "${REGISTRY}/sigbot@${RUNTIME_DIGEST}" --version
-          container=$(docker create "${REGISTRY}/sigbot@${RUNTIME_DIGEST}")
-          trap 'docker rm "$container" >/dev/null' EXIT
-          docker cp "${container}:/usr/local/bin/sigbot" "dist/bin/sigbot-linux-${ARCH}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-${{ matrix.arch }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 7
-  chart:
-    name: Package Helm
-    needs: prepare
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-          persist-credentials: false
-      - uses: azure/setup-helm@v4
-        with:
-          version: v3.17.0
-      - name: Package merge-commit chart
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: make package-chart VERSION="$VERSION"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-chart
-          path: dist/*.tgz
-          if-no-files-found: error
-          retention-days: 7
   publish:
-    name: Publish and pull-verify official artifacts
-    needs: [prepare, images, chart]
+    name: Promote and pull-verify tested artifacts
+    needs: prepare
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
       packages: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      DIRTY_TAG: ${{ needs.prepare.outputs.dirty_tag }}
+      DIRTY_CHART_VERSION: ${{ needs.prepare.outputs.dirty_chart_version }}
+      PUBLISHED: ${{ needs.prepare.outputs.published }}
+      RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -140,64 +70,101 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: release-*
-          path: dist
-          merge-multiple: true
       - uses: azure/setup-helm@v4
         with:
           version: v3.17.0
-      - name: Publish version and latest indexes after all builds succeed
+      - name: Install chart packaging dependency
+        run: python3 -m pip install --user --break-system-packages PyYAML==6.0.3
+      - name: Stage both image indexes and the tested Helm archive
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          REGISTRY: ghcr.io/${{ github.repository_owner }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          for image in runtime web; do
-            name=sigbot; if [ "$image" != runtime ]; then name=sigbot-${image}; fi
-            mapfile -t digests < <(find "dist/digests/${image}" -type f -printf "${REGISTRY}/${name}@sha256:%f\n" | sort)
-            test "${#digests[@]}" -eq 2
-            docker buildx imagetools create --tag "${REGISTRY}/${name}:${VERSION}" --tag "${REGISTRY}/${name}:latest" "${digests[@]}"
-            docker buildx imagetools inspect "${REGISTRY}/${name}:${VERSION}"
-          done
-      - name: Pull-verify version and latest images
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          REGISTRY: ghcr.io/${{ github.repository_owner }}
+          mkdir -p dist verify
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if [[ "$PUBLISHED" != true ]]; then
+            for name in "$IMAGE_NAME" "${IMAGE_NAME}-web"; do
+              docker buildx imagetools inspect "${REGISTRY}/${name}:${DIRTY_TAG}" --raw > "verify/${name}-source.json"
+              jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64", "arm64"]' "verify/${name}-source.json"
+            done
+            helm pull "oci://${REGISTRY}/${IMAGE_NAME}-charts" --version "$DIRTY_CHART_VERSION" --untar --untardir verify/tested-chart
+            python3 build/helm.py --chart "verify/tested-chart/${IMAGE_NAME}-charts" --destination dist --version "$VERSION"
+          else
+            helm pull "oci://${REGISTRY}/${IMAGE_NAME}-charts" --version "$VERSION" --destination dist
+          fi
+      - name: Promote the tested platform manifests without rebuilding
         run: |
-          mkdir -p verify
-          for name in sigbot sigbot-web; do
+          for name in "$IMAGE_NAME" "${IMAGE_NAME}-web"; do
+            if [[ "$PUBLISHED" != true ]]; then
+              # A distinct index keeps official tags safe when GHCR deletes the dirty version.
+              docker buildx imagetools create \
+                --annotation "index:org.opencontainers.image.version=${VERSION}" \
+                --annotation "index:org.opencontainers.image.revision=${RELEASE_SHA}" \
+                --tag "${REGISTRY}/${name}:${VERSION}" --tag "${REGISTRY}/${name}:latest" \
+                "${REGISTRY}/${name}:${DIRTY_TAG}"
+            fi
             docker buildx imagetools inspect "${REGISTRY}/${name}:${VERSION}" --raw > "verify/${name}-version.json"
-            docker buildx imagetools inspect "${REGISTRY}/${name}:latest" --raw > "verify/${name}-latest.json"
-            cmp "verify/${name}-version.json" "verify/${name}-latest.json"
+            jq -e --arg revision "$RELEASE_SHA" --arg version "$VERSION" \
+              '.annotations["org.opencontainers.image.revision"] == $revision and
+               .annotations["org.opencontainers.image.version"] == $version and
+               ([.manifests[].platform | select(.os == "linux") | .architecture] | sort) == ["amd64", "arm64"]' \
+              "verify/${name}-version.json"
+            if [[ "$PUBLISHED" != true ]]; then
+              diff <(jq -S '.manifests | sort_by(.digest)' "verify/${name}-source.json") \
+                   <(jq -S '.manifests | sort_by(.digest)' "verify/${name}-version.json")
+              if cmp -s "verify/${name}-source.json" "verify/${name}-version.json"; then
+                echo '::error::The formal index must have a distinct digest before dirty cleanup'
+                exit 1
+              fi
+              docker buildx imagetools inspect "${REGISTRY}/${name}:latest" --raw > "verify/${name}-latest.json"
+              cmp "verify/${name}-version.json" "verify/${name}-latest.json"
+            fi
             for platform in linux/amd64 linux/arm64; do
               docker pull --platform "$platform" "${REGISTRY}/${name}:${VERSION}"
             done
           done
-      - name: Publish and pull-verify Helm
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          GH_TOKEN: ${{ github.token }}
+      - name: Publish and pull-verify the coordinated Helm archive
         run: |
-          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          helm push "dist/sigbot-${VERSION}.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"
-          mkdir -p verify
-          helm pull "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/sigbot" --version "$VERSION" --destination verify
-          cmp "dist/sigbot-${VERSION}.tgz" "verify/sigbot-${VERSION}.tgz"
+          chart="${IMAGE_NAME}-charts-${VERSION}.tgz"
+          if [[ "$PUBLISHED" != true ]]; then
+            helm push "dist/${chart}" "oci://${REGISTRY}"
+          fi
+          helm pull "oci://${REGISTRY}/${IMAGE_NAME}-charts" --version "$VERSION" --destination verify
+          cmp "dist/${chart}" "verify/${chart}"
+          helm show chart "verify/${chart}" > verify/chart.yaml
+          helm show values "verify/${chart}" > verify/values.yaml
+          python3 - <<'PY'
+          import os, yaml
+          with open('verify/chart.yaml') as stream:
+              chart = yaml.safe_load(stream)
+          with open('verify/values.yaml') as stream:
+              values = yaml.safe_load(stream)['sigbot']
+          version = os.environ['VERSION']
+          assert chart['version'] == chart['appVersion'] == version
+          assert values['image']['tag'] == values['web']['image']['tag'] == version
+          PY
+      - name: Extract the tested binaries for GitHub Release
+        run: |
+          mkdir -p dist/bin
+          for arch in amd64 arm64; do
+            container=$(docker create --platform "linux/${arch}" "${REGISTRY}/${IMAGE_NAME}:${VERSION}")
+            trap 'docker rm "$container" >/dev/null' EXIT
+            docker cp "${container}:/usr/local/bin/sigbot" "dist/bin/sigbot-linux-${arch}"
+            docker rm "$container" >/dev/null
+            trap - EXIT
+          done
+          sha256sum dist/bin/* dist/*.tgz > dist/SHA256SUMS
       - name: Tag the verified merge commit
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
           if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
-            test "$(git rev-parse "${TAG}^{commit}")" = "$MERGE_SHA"
+            test "$(git rev-parse "${TAG}^{commit}")" = "$RELEASE_SHA"
           else
             git config user.name 'github-actions[bot]'
             git config user.email 'github-actions[bot]@users.noreply.github.com'
-            git tag -a "$TAG" "$MERGE_SHA" -m "Release ${TAG}"
+            git tag -a "$TAG" "$RELEASE_SHA" -m "Release ${TAG}"
             git push origin "$TAG"
           fi
-          sha256sum dist/bin/* dist/*.tgz > dist/SHA256SUMS
       - name: Upload binaries and Helm archive to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -208,8 +175,30 @@ jobs:
             dist/bin/*
             dist/*.tgz
             dist/SHA256SUMS
+  cleanup-dirty-images:
+    name: Delete this merged PR's dirty images and charts
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+      - name: Clean every commit's dirty versions, retaining formal manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          bash .github/scripts/cleanup-ghcr-dirty-images.sh \
+            "$GITHUB_REPOSITORY" "$PR_NUMBER" "${REGISTRY#ghcr.io/}" \
+            "$IMAGE_NAME" "${IMAGE_NAME}-web" "${IMAGE_NAME}-charts"
   report:
-    needs: [prepare, images, chart, publish]
+    needs: [prepare, publish, cleanup-dirty-images]
     if: always() && github.event.pull_request.merged == true && github.event.pull_request.base.ref == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     permissions:

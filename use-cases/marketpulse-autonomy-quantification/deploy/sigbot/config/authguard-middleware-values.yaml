@@ -1,0 +1,35 @@
+authguard-middleware:
+  enabled: true
+sigbot:
+  api:
+    enabled: false
+    gateway:
+      enabled: false
+    protocols:
+      a2a:
+        enabled: false
+  controller:
+    enabled: false
+  web:
+    enabled: false
+middleware:
+  postgres:
+    enabled: false
+  redis:
+    enabled: false
+  emqx:
+    enabled: false
+  minio:
+    enabled: false
+  jaeger:
+    enabled: false
+  prometheus:
+    enabled: false
+  etcd:
+    enabled: false
+pgvector:
+  enabled: false
+timescaledb:
+  enabled: false
+grafana:
+  enabled: false

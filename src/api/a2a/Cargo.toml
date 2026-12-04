@@ -24,4 +24,4 @@ a2a-server-lf = { version = "0.5.3", default-features = false }
 
 [dev-dependencies]
 reqwest.workspace = true
-authguard-adapter-rust.workspace = true
+authguard-sdk-rust.workspace = true

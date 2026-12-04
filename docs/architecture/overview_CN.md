@@ -22,7 +22,7 @@ Authguard 是默认启用的静态 Helm 中间件依赖，AuthN/AuthZ/Web、Envo
 存储分别作为独立服务随平台 Release 部署；不以空 Namespace 或调用方自造会话代替。
 默认共用平台 Namespace，租户 Worker 仍在独立 Namespace。Gateway 将登录、账户安全
 及 IAM Console 页面转至 Authguard Web；业务平台通过 Helm 主题 ConfigMap 定制登录样式。
-Authguard 2.3.2 Web 通过同源 ESM Module Federation 暴露页面。个人菜单还组合其独立语言、主题、IAM 导航、凭据与退出模块；Sigbot 拥有菜单壳层、Paper/Live 和会话生命周期。
+Authguard 2.3.5 Web 通过同源 ESM Module Federation 暴露页面。个人菜单还组合其独立语言、主题、IAM 导航、凭据与退出模块；Sigbot 拥有菜单壳层、Paper/Live 和会话生命周期。
 Sigbot 保留 Header 与工作区状态，远程模块拥有 Shadow DOM 隔离的管理侧栏与页面；
 一个个人菜单统一 Paper/Live、语言、外观与管理凭据。
 E2E 自行生成 mock 域名、证书及测试用户，真实运行上述内部服务，只在外部数据/交易/模型边界使用 mock。

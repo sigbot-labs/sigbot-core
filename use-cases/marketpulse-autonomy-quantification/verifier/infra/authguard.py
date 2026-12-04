@@ -1,6 +1,7 @@
 """Provision and verify the actual Authguard middleware bundled by the platform chart."""
 
 import base64
+import hashlib
 import os
 import secrets
 import subprocess
@@ -17,7 +18,8 @@ class AuthguardDeployment:
     signing_key = "AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY"
     api_token = "AUTHGUARD__AUTHZ__API__TOKEN"
     private_key = "AUTHGUARD__AUTHN__TOKEN__PRIVATE_KEY_B64"
-    encryption_key = "AUTHGUARD__AUTHN__STANDALONE__CREDENTIAL_ENCRYPTION_KEY"
+    encryption_key = "AUTHGUARD__AUTHN__TOTP__CREDENTIAL_ENCRYPTION_KEY"
+    directory_token = "MARKETPULSE_AUTHGUARD_DIRECTORY_TOKEN"
     required = (
         "AUTHGUARD__STORAGE__POSTGRES__PASSWORD",
         "AUTHGUARD__CACHE__REDIS__PASSWORD",
@@ -25,6 +27,7 @@ class AuthguardDeployment:
         api_token,
         private_key,
         encryption_key,
+        directory_token,
     )
 
     @staticmethod
@@ -152,6 +155,7 @@ class AuthguardDeployment:
             values[cls.encryption_key] = base64.b64encode(
                 secrets.token_bytes(32)
             ).decode()
+            values[cls.directory_token] = os.environ[context.config["token_env"]]
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(descriptor, "w") as stream:
                 stream.write("\n".join(f"{k}={v}" for k, v in values.items()) + "\n")
@@ -196,7 +200,7 @@ class AuthguardDeployment:
         application = {
             "hosts": [domain],
             "displayName": "Sigbot E2E",
-            "returnUris": [f"https://{domain}/**"],
+            "returnUris": [origin + "/**"],
             "theme": {
                 "id": "sigbot",
                 "stylesheet": "/auth/assets/themes/custom/sigbot.css",
@@ -217,21 +221,23 @@ class AuthguardDeployment:
                     }
                 }
             },
-            "authguard": {
+            "authguard-middleware": {
+                "enabled": False,
                 "authguard": {
                     "authn": {
                         "applications": {"sigbot": application},
                         "canonical_jwt": {
-                            "issuer": origin + "/auth",
+                            "issuer": origin,
                             "audiences": ["sigbot"],
                             "remote_jwks": {
-                                "uri": "http://sigbot-authguard-authn:8082/.well-known/jwks.json",
+                                "uri": "http://sigbot-authguard-authn:8082/auth/oidc/jwks",
                                 "backend_refs": [
                                     {"name": "sigbot-authguard-authn", "port": 8082}
                                 ],
                             },
                         },
-                    }
+                    },
+                    "web": {"route": {"hostnames": [domain]}},
                 },
                 "envoy_gateway": {
                     "config": {
@@ -256,7 +262,7 @@ class AuthguardDeployment:
                 [
                     "helm",
                     "template",
-                    "sigbot",
+                    "sigbot-authguard",
                     str(context.root.parents[1] / "deploy/helm/sigbot"),
                     "--namespace",
                     context.config["deployment"]["namespace"],
@@ -266,6 +272,11 @@ class AuthguardDeployment:
                     image_file.name,
                     "-f",
                     str(path),
+                    "-f",
+                    str(
+                        context.root
+                        / "deploy/sigbot/config/authguard-middleware-values.yaml"
+                    ),
                 ]
             )
         configmap = next(
@@ -277,13 +288,33 @@ class AuthguardDeployment:
         )
         runtime = yaml.safe_load(configmap["data"]["authguard.yaml"])
         runtime["authn"]["standalone"]["enabled"] = True
+        runtime["authn"]["oidc"].update(
+            enabled=True,
+            clients={
+                "sigbot": {
+                    "grantTypes": ["authorization_code"],
+                    "tokenEndpointAuthMethod": "none",
+                    "browserSession": True,
+                    "redirectUris": [origin + "/auth/oidc/callback"],
+                    "scopes": ["openid", "profile", "api"],
+                    "audience": "sigbot",
+                }
+            },
+        )
         runtime["authn"]["wallet"]["enabled"] = False
         runtime["authn"]["accountLinking"]["strategy"] = "first-login"
-        runtime["authn"]["token"].update(
-            issuer=origin + "/auth", audience="sigbot", ttl="2h"
-        )
+        runtime["authn"]["token"].update(issuer=origin, audience="sigbot", ttl="2h")
         runtime["authz"]["scope_delivery"]["context_ttl"] = "2h"
-        values["authguard"]["authguard"]["authguard-config"] = yaml.safe_dump(runtime)
+        from verifier.infra.authguard_oidc import AuthguardOidc
+
+        AuthguardOidc.configure(context, runtime, cls.directory_token)
+        if context.deployer == "docker":
+            runtime["mgmt"]["otel"]["endpoint"] = context.config["deployment"][
+                "internal"
+            ]["otlp_endpoint"]
+        values["authguard-middleware"]["authguard"]["authguard-config"] = json.dumps(
+            runtime, indent=2
+        )
         path.write_text(yaml.safe_dump(values, sort_keys=False))
         if context.deployer == "docker":
             from verifier.infra.authguard_docker import AuthguardDocker
@@ -293,6 +324,38 @@ class AuthguardDeployment:
             os.environ["MARKETPULSE_AUTHGUARD_THEME_DIRECTORY"] = str(
                 context.root.parents[1] / "deploy/helm/sigbot/files/authguard-theme"
             )
+
+    @classmethod
+    def update_runtime(cls, context, runtime):
+        path = context.root / ".runtime/authguard-values.yaml"
+        values = yaml.safe_load(path.read_text())
+        # JSON is valid YAML and preserves JWK keys such as n through Helm's YAML 1.1 parser.
+        values["authguard-middleware"]["authguard"]["authguard-config"] = json.dumps(
+            runtime, indent=2
+        )
+        path.write_text(yaml.safe_dump(values, sort_keys=False))
+        deployer = context.controller()
+        if context.deployer == "docker":
+            (cls.directory(context) / "authguard.yaml").write_text(
+                yaml.safe_dump(runtime)
+            )
+            deployer.command(deployer.prefix() + ["restart", "sigbot-authguard-authn"])
+        else:
+            component = next(
+                item
+                for item in deployer.components
+                if item["release"] == "sigbot-authguard"
+            )
+            deployer.deploy_component(component)
+            for item in context.config["deployment"]["kubernetes"]["port_forwards"]:
+                if item["service"] in {"sigbot-authguard", "sigbot-authguard-authn"}:
+                    deployer.port_forward(
+                        item["service"],
+                        item["port"],
+                        item["remote"],
+                        context.root / ".runtime/kube-forwards.json",
+                        restart=True,
+                    )
 
     @classmethod
     def prepare_gateway_secret(cls, context):
@@ -377,7 +440,14 @@ class AuthguardDeployment:
             "authguard-release.json",
             json.dumps(
                 {
-                    "chart_version": "2.3.2",
+                    "chart_version": "2.3.5",
+                    "chart_archive_sha256": hashlib.sha256(
+                        (
+                            context.root.parents[1]
+                            / "deploy/helm/sigbot/charts/authguard-charts-2.3.5.tgz"
+                        ).read_bytes()
+                    ).hexdigest(),
+                    "chart_oci_digest": "sha256:bda54ce70af4810228a84558416fb3c63a74f5782116d15378978a228adb93a0",
                     "runtime_image": os.environ["AUTHGUARD_IMAGE"],
                     "web_image": os.environ["AUTHGUARD_WEB_IMAGE"],
                     "web_source_revision": os.environ.get(
@@ -434,9 +504,7 @@ class AuthguardDeployment:
                 context.endpoint("authguard_authn") + "/.well-known/authn.json"
             )
             metadata.raise_for_status()
-            jwks = client.get(
-                context.endpoint("authguard_authn") + "/.well-known/jwks.json"
-            )
+            jwks = client.get(context.endpoint("authguard_authn") + "/auth/oidc/jwks")
             jwks.raise_for_status()
             assert jwks.json()["keys"], "real AuthN did not publish its signing key"
             url = context.endpoint("authguard_api") + "/api/v1/actions"

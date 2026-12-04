@@ -21,14 +21,21 @@ class WorkflowTests(unittest.TestCase):
             (cls.root / ".github/workflows/release.yml").read_text(),
             Loader=yaml.BaseLoader,
         )
+        path = cls.root / "use-cases/marketpulse-autonomy-quantification/util/images.py"
+        spec = importlib.util.spec_from_file_location("sigbot_images", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cls.catalog = module.E2EImagesDefinitions.Catalog
 
-    def test_pr_runs_full_build_test_and_both_case_matrices_without_publishing(self):
-        self.assertEqual(set(self.ci["jobs"]), {"verify", "report"})
+    def test_pr_runs_full_build_test_and_both_case_matrices_before_dirty_publication(self):
+        self.assertEqual(set(self.ci["jobs"]), {"verify", "build-arm64", "publish-dirty", "report"})
         self.assertEqual(
             self.ci["on"]["pull_request"]["types"],
             ["opened", "synchronize", "reopened"],
         )
         self.assertEqual(self.ci["concurrency"]["cancel-in-progress"], "true")
+        self.assertIn("github.event.pull_request.number", self.ci["concurrency"]["group"])
+        self.assertEqual(self.ci["run-name"], "PR #${{ github.event.pull_request.number }} @ ${{ github.event.pull_request.head.sha }}")
         verify = self.ci["jobs"]["verify"]
         steps = verify["steps"]
         self.assertEqual(
@@ -67,18 +74,21 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("make test-web", by_id["web"]["run"])
         self.assertIn("always()", by_id["docker-cleanup"]["if"])
         self.assertIn("--cleanup", by_id["docker-cleanup"]["run"])
+        self.assertLess(ids.index("e2e-kubernetes"), ids.index("push"))
+        self.assertIn("docker push", by_id["push"]["run"])
+        dirty = self.ci["jobs"]["publish-dirty"]
+        self.assertEqual(set(dirty["needs"]), {"verify", "build-arm64"})
+        self.assertNotIn("always()", dirty.get("if", ""))
         for job in self.ci["jobs"].values():
-            self.assertNotEqual(job.get("permissions", {}).get("packages"), "write")
             for step in job["steps"]:
-                self.assertFalse(
-                    re.search(
-                        r"docker/(login|build-push)-action|action-gh-release",
-                        step.get("uses", ""),
-                    )
-                )
-                self.assertNotRegex(
-                    step.get("run", ""), r"\b(docker|helm) push\b|make release"
-                )
+                self.assertNotIn(":latest", step.get("run", ""))
+                self.assertNotIn("action-gh-release", step.get("uses", ""))
+        arm = self.ci["jobs"]["build-arm64"]
+        self.assertEqual(arm["runs-on"], "ubuntu-24.04-arm")
+        for step in arm["steps"]:
+            if step.get("uses", "").startswith("docker/build-push-action@"):
+                self.assertEqual(step["with"]["platforms"], "linux/arm64")
+                self.assertIn("push-by-digest=true", step["with"]["outputs"])
 
     def test_failures_keep_independent_kubernetes_checks_cleanup_and_evidence(self):
         steps = self.ci["jobs"]["verify"]["steps"]
@@ -109,17 +119,18 @@ class WorkflowTests(unittest.TestCase):
             )
         )
         report = self.ci["jobs"]["report"]
-        self.assertEqual(report["needs"], "verify")
+        self.assertEqual(set(report["needs"]), {"verify", "build-arm64", "publish-dirty"})
         self.assertEqual(report["if"], "always()")
         self.assertEqual(
             report["steps"][-1]["env"]["SIGBOT_RESULTS"], "${{ toJSON(needs) }}"
         )
 
-    def test_release_uses_merge_sha_and_waits_for_every_build_before_official_tags(
+    def test_release_promotes_only_tested_artifacts_and_cleans_after_publication(
         self,
     ):
         self.assertEqual(self.release["on"]["pull_request"]["types"], ["closed"])
         self.assertEqual(self.release["concurrency"]["cancel-in-progress"], "false")
+        self.assertEqual(self.release["concurrency"]["queue"], "max")
         jobs = self.release["jobs"]
         self.assertIn("github.event.pull_request.merged == true", jobs["prepare"]["if"])
         self.assertIn("github.event.repository.default_branch", jobs["prepare"]["if"])
@@ -131,26 +142,18 @@ class WorkflowTests(unittest.TestCase):
                         "${{ github.event.pull_request.merge_commit_sha }}",
                     )
                 self.assertNotRegex(
-                    step.get("run", ""), r"\bmake (test|e2e)|\bcargo test"
+                    step.get("run", ""), r"\bmake (build|test|e2e)|\bcargo (build|test)"
                 )
-        architectures = jobs["images"]["strategy"]["matrix"]["include"]
-        self.assertEqual({entry["arch"] for entry in architectures}, {"amd64", "arm64"})
-        self.assertEqual(len({entry["runner"] for entry in architectures}), 2)
-        extraction = next(
-            step
-            for step in jobs["images"]["steps"]
-            if step.get("name") == "Export immutable image digests and binaries"
-        )
-        self.assertIn(
-            "docker run --rm --entrypoint /usr/local/bin/sigbot", extraction["run"]
-        )
-        self.assertIn("--version", extraction["run"])
+                self.assertNotIn("docker/build-push-action", step.get("uses", ""))
+        source = next(step for step in jobs["prepare"]["steps"] if step.get("id") == "source")
+        self.assertIn("release-source.py --verify-ci", source["run"])
         publish = jobs["publish"]
-        self.assertEqual(set(publish["needs"]), {"prepare", "images", "chart"})
+        self.assertEqual(publish["needs"], "prepare")
         self.assertNotIn("always()", publish.get("if", ""))
         steps = publish["steps"]
         names = [step.get("name", "") for step in steps]
-        verification = names.index("Pull-verify version and latest images")
+        verification = names.index("Promote the tested platform manifests without rebuilding")
+        self.assertLess(names.index("Stage both image indexes and the tested Helm archive"), verification)
         self.assertLess(verification, names.index("Tag the verified merge commit"))
         self.assertLess(
             verification,
@@ -160,21 +163,41 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("linux/amd64 linux/arm64", verify)
         self.assertIn("docker pull --platform", verify)
         self.assertIn("cmp ", verify)
+        self.assertIn('--annotation "index:org.opencontainers.image.version=', verify)
+        self.assertIn("sort_by(.digest)", verify)
+        cleanup = jobs["cleanup-dirty-images"]
+        self.assertEqual(cleanup["needs"], "publish")
+        self.assertNotIn("always()", cleanup.get("if", ""))
+        self.assertIn("cleanup-ghcr-dirty-images.sh", cleanup["steps"][-1]["run"])
+        self.assertIn("cleanup-dirty-images", jobs["report"]["needs"])
         release = steps[-1]["with"]
         self.assertEqual(release["fail_on_unmatched_files"], "true")
         for artifact in ["dist/bin/*", "dist/*.tgz", "dist/SHA256SUMS"]:
             self.assertIn(artifact, release["files"])
 
+    def test_chart_and_catalog_use_the_same_ghcr_package_names(self):
+        chart = yaml.safe_load((self.root / "deploy/helm/sigbot/Chart.yaml").read_text())
+        values = yaml.safe_load((self.root / "deploy/helm/sigbot/values.yaml").read_text())
+        for workflow in (self.ci, self.release):
+            self.assertEqual(workflow["env"]["REGISTRY"], "ghcr.io/sigbot-labs")
+            self.assertEqual(workflow["env"]["IMAGE_NAME"], "sigbot-core")
+        self.assertEqual(chart["name"], "sigbot-core-charts")
+        self.assertEqual(values["nameOverride"], "sigbot")
+        self.assertEqual(values["sigbot"]["image"]["registry"], "ghcr.io/sigbot-labs")
+        self.assertEqual(values["sigbot"]["web"]["image"]["registry"], "ghcr.io/sigbot-labs")
+        self.assertEqual(values["sigbot"]["image"]["repository"], "sigbot-core")
+        self.assertEqual(values["sigbot"]["web"]["image"]["repository"], "sigbot-core-web")
+        images = self.catalog("global", overrides={}).environment()
+        self.assertEqual(images["SIGBOT_IMAGE"], "ghcr.io/sigbot-labs/sigbot-core:1.0.0")
+        self.assertEqual(images["SIGBOT_WEB_IMAGE"], "ghcr.io/sigbot-labs/sigbot-core-web:1.0.0")
+        self.assertEqual(images["AUTHGUARD_IMAGE"], "ghcr.io/wl4g/authguard:2.3.5")
+
     def test_runtime_image_catalog_and_dockerfile_share_the_supported_abi_baseline(
         self,
     ):
-        path = self.root / "use-cases/marketpulse-autonomy-quantification/util/images.py"
-        spec = importlib.util.spec_from_file_location("sigbot_images", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
         dockerfile = (self.root / "deploy/docker/Dockerfile").read_text()
         for source in ["global", "aliyun"]:
-            image = module.E2EImagesDefinitions.Catalog(source, overrides={}).environment()[
+            image = self.catalog(source, overrides={}).environment()[
                 "RUNTIME_IMAGE"
             ]
             self.assertTrue(image.endswith("debian:trixie-slim"), image)

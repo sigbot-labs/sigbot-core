@@ -58,7 +58,7 @@ rust.unknown_lints = "deny"
 [workspace.dependencies]
 tar = "0.4"
 # workspaces members.
-authguard-adapter-rust = { git = "https://github.com/wl4g/authguard.git", rev = "56f00ee51a33136dae7e83beba558cdbf05c4a85" }
+authguard-sdk-rust = { git = "https://github.com/wl4g/authguard.git", rev = "322bae21b0d9f3842e3c95ed1fe4d488cd3514e0" }
 common-audit-log = { path = "src/common/audit-log" }
 common-context = { path = "src/common/context" }
 common-error = { path = "src/common/error" }

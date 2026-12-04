@@ -8,7 +8,7 @@ class AuthguardDocker:
     def configure(context, directory, runtime):
         (directory / "authguard.yaml").write_text(yaml.safe_dump(runtime))
         domain = context.config["deployment"]["authguard"]["domain"]
-        issuer = context.endpoint("gateway") + "/auth"
+        issuer = context.endpoint("gateway")
         disabled = {
             "envoy.filters.http.ext_authz": {
                 "@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
@@ -20,7 +20,7 @@ class AuthguardDocker:
             },
         }
         routes = []
-        for path in ("/auth/login", "/auth/account/security"):
+        for path in ("/auth/login", "/auth/oidc/callback", "/auth/account/security"):
             routes.append(
                 {
                     "match": {
@@ -77,7 +77,7 @@ class AuthguardDocker:
                         "payload_in_metadata": "authguard-authn",
                         "remote_jwks": {
                             "http_uri": {
-                                "uri": "http://sigbot-authguard-authn:8082/.well-known/jwks.json",
+                                "uri": "http://sigbot-authguard-authn:8082/auth/oidc/jwks",
                                 "cluster": "authguard-authn",
                                 "timeout": "5s",
                             },

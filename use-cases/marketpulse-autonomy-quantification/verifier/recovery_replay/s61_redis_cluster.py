@@ -243,14 +243,9 @@ class PlatformRedisRecovery:
         self.deployer = context.controller()
         self.name = self.deployer.service_name("redis")
         self.resource = self.deployer.resource("statefulset", self.name)
-        release = next(
-            c["release"]
-            for c in context.config["deployment"]["components"]
-            if c["directory"] == "sigbot"
-        )
         assert (
             self.resource["metadata"]["annotations"]["meta.helm.sh/release-name"]
-            == release
+            == "sigbot"
         )
         self.container = self.resource["spec"]["template"]["spec"]["containers"][0][
             "name"

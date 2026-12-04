@@ -482,11 +482,6 @@ class E2EKubernetesDeployer(E2EProcessHelper):
                 loader.import_image(reference)
 
     def deploy(self):
-        import tempfile
-
-        import yaml
-        from util.images import E2EImagesDefinitions
-
         self.prepare_images()
         self.ensure_namespace(self.namespace, self.owner)
         secret = self.context.config["deployment"]["secret"]
@@ -502,75 +497,8 @@ class E2EKubernetesDeployer(E2EProcessHelper):
                 },
             }
         )
-        helm = shlex.split(os.environ.get("MARKETPULSE_HELM_COMMAND", "helm"))
         for component in self.components:
-            values = (
-                E2EImagesDefinitions.catalog().helm_values()
-                if component.get("catalog_values")
-                else {}
-            )
-            for path in component.get("values_files", []):
-                self.merge(
-                    values, yaml.safe_load((self.context.root / path).read_text())
-                )
-            if not component.get("catalog_values"):
-                values["existingSecret"] = secret["name"]
-            for path, key in component["images"].items():
-                reference = os.environ[key]
-                image = (
-                    E2EImagesDefinitions.chart_image(path, reference)
-                    if component.get("catalog_values")
-                    else reference
-                )
-                self.set_value(values, path, image)
-            for parameter, variable in component.get(
-                "parameter_environment", {}
-            ).items():
-                self.set_value(values, parameter, os.environ.get(variable, ""))
-            for generated in component.get("generated_values", []):
-                target = values
-                for part in generated["path"][:-1]:
-                    target = target.setdefault(part, {})
-                content = (self.context.root / generated["file"]).read_text()
-                value = (
-                    yaml.safe_load(content)
-                    if generated.get("format") == "yaml"
-                    else content
-                )
-                for key in generated.get("select", []):
-                    value = value[key]
-                target[generated["path"][-1]] = value
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                suffix=".yaml",
-                dir=self.context.root / ".runtime",
-                delete=False,
-            ) as file:
-                yaml.safe_dump(values, file)
-                path = Path(file.name)
-            try:
-                self.command(
-                    helm
-                    + [
-                        "upgrade",
-                        "--install",
-                        component["release"],
-                        (
-                            str(self.context.root.parents[1] / "deploy/helm/sigbot")
-                            if component["directory"] == "sigbot"
-                            else f"deploy/{component['directory']}/helm"
-                        ),
-                        "--namespace",
-                        self.namespace,
-                        "--timeout",
-                        f"{int(self.context.timeout_seconds)}s",
-                        "-f",
-                        str(path),
-                    ]
-                )
-                self.wait_release(component["release"])
-            finally:
-                path.unlink(missing_ok=True)
+            self.deploy_component(component)
         forwards = self.context.root / ".runtime/kube-forwards.json"
         for item in self.context.config["deployment"]["kubernetes"]["port_forwards"]:
             self.port_forward(
@@ -580,6 +508,82 @@ class E2EKubernetesDeployer(E2EProcessHelper):
                 forwards,
                 selector=item.get("selector"),
             )
+
+    def deploy_component(self, component):
+        import tempfile
+        import yaml
+        from util.images import E2EImagesDefinitions
+
+        secret = self.context.config["deployment"]["secret"]
+        helm = shlex.split(os.environ.get("MARKETPULSE_HELM_COMMAND", "helm"))
+        values = (
+            E2EImagesDefinitions.catalog().helm_values()
+            if component.get("catalog_values")
+            else {}
+        )
+        for path in component.get("values_files", []):
+            self.merge(values, yaml.safe_load((self.context.root / path).read_text()))
+        if not component.get("catalog_values"):
+            values["existingSecret"] = secret["name"]
+        for path, key in component["images"].items():
+            reference = os.environ[key]
+            image = (
+                E2EImagesDefinitions.chart_image(path, reference)
+                if component.get("catalog_values")
+                else reference
+            )
+            self.set_value(values, path, image)
+        for parameter, variable in component.get("parameter_environment", {}).items():
+            self.set_value(values, parameter, os.environ.get(variable, ""))
+        for generated in component.get("generated_values", []):
+            target = values
+            for part in generated["path"][:-1]:
+                target = target.setdefault(part, {})
+            content = (self.context.root / generated["file"]).read_text()
+            value = (
+                yaml.safe_load(content)
+                if generated.get("format") == "yaml"
+                else content
+            )
+            for key in generated.get("select", []):
+                value = value[key]
+            target[generated["path"][-1]] = value
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            suffix=".yaml",
+            dir=self.context.root / ".runtime",
+            delete=False,
+        ) as file:
+            yaml.safe_dump(values, file)
+            path = Path(file.name)
+        try:
+            self.command(
+                helm
+                + [
+                    "upgrade",
+                    "--install",
+                    component["release"],
+                    (
+                        str(self.context.root.parents[1] / "deploy/helm/sigbot")
+                        if component["directory"] == "sigbot"
+                        else f"deploy/{component['directory']}/helm"
+                    ),
+                    *(
+                        ["--atomic"]
+                        if component["release"] == "sigbot-authguard"
+                        else []
+                    ),
+                    "--namespace",
+                    self.namespace,
+                    "--timeout",
+                    f"{int(self.context.timeout_seconds)}s",
+                    "-f",
+                    str(path),
+                ]
+            )
+            self.wait_release(component["release"])
+        finally:
+            path.unlink(missing_ok=True)
 
     def wait_release(self, release):
         """Wait after upstream post-install hooks have initialized dependencies."""

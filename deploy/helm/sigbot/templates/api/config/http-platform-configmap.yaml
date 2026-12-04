@@ -1,3 +1,4 @@
+{{- if or .Values.sigbot.api.enabled .Values.sigbot.api.protocols.a2a.enabled .Values.sigbot.controller.enabled .Values.pgvector.enabled .Values.timescaledb.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,3 +9,4 @@ metadata:
 data:
   sigbot.yaml: |
 {{ index .Values.sigbot "sigbot-config" | indent 4 }}
+{{- end }}

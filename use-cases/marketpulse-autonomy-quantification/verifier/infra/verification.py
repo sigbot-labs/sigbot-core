@@ -88,6 +88,7 @@ class DeploymentVerifier:
                         "aliyuncs.com/" in value
                     ), f"foreign image in CN matrix: {key}"
             values = self.catalog(source, overrides={}).helm_values()
+            values["authguard-middleware"]["enabled"] = True
             rendered = self.command(
                 [
                     "helm",
@@ -144,9 +145,9 @@ class DeploymentVerifier:
             className="sigbot-route-check",
             hostnames=[self.context.config["deployment"]["authguard"]["domain"]],
         )
-        baseline.setdefault("authguard", {}).setdefault("envoy_gateway", {}).setdefault(
-            "ext_authz", {}
-        ).setdefault("gateway", {})["create"] = False
+        baseline.setdefault("authguard-middleware", {}).setdefault(
+            "envoy_gateway", {}
+        ).setdefault("ext_authz", {}).setdefault("gateway", {})["create"] = False
         checked = []
         for http, a2a in ((True, True), (True, False), (False, True)):
             values = copy.deepcopy(baseline)
@@ -257,7 +258,9 @@ class DeploymentVerifier:
                 container[probe].get("timeoutSeconds", 1) >= 5
                 for probe in ("startupProbe", "livenessProbe", "readinessProbe")
             ), (name, "Redis probes must permit throttled execution")
-        vector = statefulsets["sigbot-pgvector"]["spec"]["template"]["spec"]["containers"][0]
+        vector = statefulsets["sigbot-pgvector"]["spec"]["template"]["spec"][
+            "containers"
+        ][0]
         assert vector["startupProbe"]["exec"] == vector["readinessProbe"]["exec"]
         assert all(
             vector[probe].get("timeoutSeconds", 1) >= 5
@@ -268,7 +271,7 @@ class DeploymentVerifier:
         import yaml
 
         values = self.catalog("global", overrides={}).helm_values()
-        values["authguard"]["enabled"] = False
+        values["authguard-middleware"]["enabled"] = False
         middleware = values.setdefault("middleware", {})
         for name in ("postgres", "redis", "emqx", "minio", "jaeger", "prometheus"):
             middleware.setdefault(name, {})["enabled"] = False

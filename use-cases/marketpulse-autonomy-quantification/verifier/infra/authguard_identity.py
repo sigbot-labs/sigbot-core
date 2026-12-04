@@ -4,53 +4,13 @@ import json
 import hashlib
 import os
 import secrets
-import ssl
-import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
-
-class GatewayClient:
-    def __init__(self, context):
-        self.origin = urlsplit(context.endpoint("gateway"))
-        from verifier.infra.authguard import AuthguardDeployment
-
-        tls = ssl.create_default_context(
-            cafile=AuthguardDeployment.directory(context) / "ca.crt"
-        )
-        self.client = httpx.Client(
-            verify=tls,
-            timeout=30,
-            trust_env=False,
-            headers={"host": self.origin.netloc},
-        )
-
-    def request(self, method, path, **kwargs):
-        request = self.client.build_request(
-            method,
-            f"https://127.0.0.1:{self.origin.port}{path}",
-            **kwargs,
-        )
-        request.extensions["sni_hostname"] = self.origin.hostname
-        return self.client.send(request)
-
-    def close(self):
-        self.client.close()
-
-    def identity(self, access_token, timeout_seconds):
-        deadline = time.monotonic() + timeout_seconds
-        while True:
-            response = self.request(
-                "GET",
-                "/api/v1/identity",
-                headers={"authorization": "Bearer " + access_token},
-            )
-            remaining = deadline - time.monotonic()
-            if response.status_code not in {502, 503, 504} or remaining <= 0:
-                return response
-            time.sleep(min(1, remaining))
+from verifier.infra.authguard_policy import AuthguardPolicy
+from verifier.infra.authguard_gateway import GatewayClient
 
 
 class AuthguardIdentity:
@@ -76,43 +36,26 @@ class AuthguardIdentity:
         login = "sigbot-" + context.run_id.lower()
         password = secrets.token_urlsafe(24) + "aA1!"
         os.environ["MARKETPULSE_E2E_PASSWORD"] = password
-        gateway = GatewayClient(context)
+        ca_file = AuthguardDeployment.directory(context) / "ca.crt"
+        gateway = GatewayClient(context, ca_file)
         try:
-            metadata = gateway.request("GET", "/.well-known/authn.json")
-            metadata.raise_for_status()
-            assert (
-                metadata.json()["application"]["id"] == "sigbot"
-            ), "Gateway did not preserve the mock application Host"
-            registration = gateway.request(
-                "POST",
-                "/auth/standalone/register",
-                json={
-                    "login": login,
-                    "password": password,
-                    "displayName": "Sigbot E2E operator",
-                },
+            from verifier.infra.authguard_oidc import AuthguardOidc
+
+            authentication = AuthguardOidc.register_user(
+                context, gateway, login, password
             )
-            registration.raise_for_status()
-            authentication = registration.json()
         finally:
             gateway.close()
         principal = authentication["principal"]["principalId"]
-        os.environ["MARKETPULSE_AUTHGUARD_ACCESS_TOKEN"] = authentication["accessToken"]
-        with httpx.Client(
-            timeout=30,
-            trust_env=False,
-            headers={
-                "authorization": "Bearer " + os.environ[AuthguardDeployment.api_token]
-            },
-        ) as client:
-            url = context.endpoint("authguard_api") + "/api/v1/policy"
-            current = client.get(url)
-            current.raise_for_status()
-            revision = current.json()["revision"]
-            policy = cls.policy(context, principal, revision)
-            response = client.put(url, headers={"If-Match": str(revision)}, json=policy)
-            response.raise_for_status()
-        gateway = GatewayClient(context)
+        AuthguardPolicy.grant(
+            context,
+            principal,
+            ["sigbot:read", "sigbot:write"],
+            ["api/**", "internal/**", "environment/**"],
+            "Sigbot E2E operator",
+            token=os.environ[AuthguardDeployment.api_token],
+        )
+        gateway = GatewayClient(context, ca_file)
         try:
             who = gateway.identity(
                 authentication["accessToken"], context.timeout_seconds
@@ -128,7 +71,6 @@ class AuthguardIdentity:
             "login": login,
             "password": password,
             "principal_id": principal,
-            "access_token": authentication["accessToken"],
             "origin": context.endpoint("gateway"),
         }
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -140,82 +82,18 @@ class AuthguardIdentity:
             json.dumps(
                 {
                     "principal_id": principal,
-                    "issuer": "actual Authguard standalone registration",
+                    "issuer": "actual Authguard password ceremony and OIDC code exchange",
                     "gateway_tls_certificate_verified": True,
                     "mock_application_host": urlsplit(
                         context.endpoint("gateway")
                     ).hostname,
-                    "policy_revision": response.json()["revision"],
+                    "authentication_flow": "authorization_code + S256 PKCE",
                     "sigbot_identity_verified_through_gateway": True,
                 },
                 indent=2,
             ),
         )
         return credentials
-
-    @staticmethod
-    def policy(context, principal, revision):
-        scope = context.config["scope"]
-        base = f"urn:iam:default:sigbot:global:{scope['tenant_id']}:"
-        domain = context.config["deployment"]["authguard"]["domain"]
-        actions = []
-        for action, methods in (
-            ("sigbot:read", ["GET", "HEAD"]),
-            ("sigbot:write", ["POST", "PUT", "PATCH", "DELETE"]),
-        ):
-            matchers = []
-            for index, path in enumerate(
-                (
-                    "/api/v1/{collection}",
-                    "/api/v1/{collection}/{id}",
-                    "/api/v1/{collection}/{id}/{operation}",
-                    "/internal/datafeed",
-                )
-            ):
-                matchers.append(
-                    {
-                        "id": f"{action.rsplit(':', 1)[1]}-{index}",
-                        "methods": methods,
-                        "hosts": [domain],
-                        "path": path,
-                        "resource_urn": base + path.lstrip("/"),
-                        "parent_urns": [],
-                    }
-                )
-            actions.append(
-                {
-                    "identifier": action,
-                    "description": "Isolated Sigbot E2E access",
-                    "route_matchers": matchers,
-                }
-            )
-        resources = ["api/**", "internal/**", "environment/**"]
-        return {
-            "id": "default",
-            "revision": revision,
-            "name": "Sigbot isolated E2E policy",
-            "description": "Test-user grants created through the real Authguard control API",
-            "actions": actions,
-            "roles": [
-                {
-                    "id": "sigbot-e2e-operator",
-                    "name": "Sigbot E2E operator",
-                    "description": "Case-local workflow operations",
-                    "action_ids": ["sigbot:read", "sigbot:write"],
-                }
-            ],
-            "role_bindings": [
-                {
-                    "id": f"sigbot-e2e-{i}",
-                    "principal_id": principal,
-                    "role_id": "sigbot-e2e-operator",
-                    "effect": "ALLOW",
-                    "resource_urn": base + resource,
-                    "conditions": {},
-                }
-                for i, resource in enumerate(resources)
-            ],
-        }
 
     @classmethod
     def delegation(cls, context, workflow_id):
@@ -233,72 +111,30 @@ class AuthguardIdentity:
             if path.stat().st_mode & 0o077:
                 raise ValueError("Authguard delegation credentials must be owner-only")
             return json.loads(path.read_text())
-        gateway = GatewayClient(context)
-        try:
-            response = gateway.request(
-                "POST",
-                "/auth/standalone/register",
-                json={
-                    "login": f"svc-{operator['principal_id'][-12:]}-{workflow_id}-{digest[:8]}",
-                    "password": secrets.token_urlsafe(32),
-                    "displayName": "Sigbot isolated workflow ingestor",
-                },
-            )
-            response.raise_for_status()
-            authentication = response.json()
-        finally:
-            gateway.close()
-        os.environ["MARKETPULSE_AUTHGUARD_DELEGATION_TOKEN"] = authentication[
-            "accessToken"
-        ]
-        principal = authentication["principal"]["principalId"]
-        with httpx.Client(
-            timeout=30,
-            trust_env=False,
-            headers={
-                "authorization": "Bearer " + os.environ[AuthguardDeployment.api_token]
-            },
-        ) as client:
-            url = context.endpoint("authguard_api") + "/api/v1/policy"
-            current = client.get(url)
-            current.raise_for_status()
-            policy = current.json()
-            revision = policy["revision"]
-            role = "sigbot-e2e-ingestor"
-            if not any(item["id"] == role for item in policy["roles"]):
-                policy["roles"].append(
-                    {
-                        "id": role,
-                        "name": "Isolated workflow ingestor",
-                        "description": "Only the frozen workflow may use its internal ingestion grant",
-                        "action_ids": ["sigbot:write"],
-                    }
-                )
-            base = (
-                f"urn:iam:default:sigbot:global:{context.config['scope']['tenant_id']}:"
-            )
-            for index, resource in enumerate(
-                ("internal/datafeed", f"environment/{env}/workflow/{workflow_id}")
-            ):
-                policy["role_bindings"].append(
-                    {
-                        "id": f"{principal}-{index}",
-                        "principal_id": principal,
-                        "role_id": role,
-                        "effect": "ALLOW",
-                        "resource_urn": base + resource,
-                        "conditions": {},
-                    }
-                )
-            updated = client.put(url, headers={"If-Match": str(revision)}, json=policy)
-            updated.raise_for_status()
+        from verifier.infra.authguard_oidc import AuthguardOidc
+
+        workload = AuthguardOidc.workload(
+            context,
+            workflow_id,
+            api_token=os.environ[AuthguardDeployment.api_token],
+            apply_runtime=lambda runtime: AuthguardDeployment.update_runtime(
+                context, runtime
+            ),
+            ca_file=AuthguardDeployment.directory(context) / "ca.crt",
+        )
+        principal = workload["principal_id"]
+        AuthguardPolicy.grant(
+            context,
+            principal,
+            ["sigbot:write"],
+            ["internal/datafeed", f"environment/{env}/workflow/{workflow_id}"],
+            "Sigbot E2E ingestor",
+            token=os.environ[AuthguardDeployment.api_token],
+        )
         credentials = {
-            "access_token": authentication["accessToken"],
+            "access_token": workload["access_token"],
             "principal_id": principal,
         }
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w") as stream:
-            json.dump(credentials, stream)
         return credentials
 
     @classmethod
@@ -321,7 +157,7 @@ class AuthguardIdentity:
             return header
         with httpx.Client(timeout=15, trust_env=False) as client:
             response = client.get(
-                context.endpoint("authguard_authn") + "/.well-known/jwks.json"
+                context.endpoint("authguard_authn") + "/auth/oidc/jwks"
             )
             response.raise_for_status()
         token = credentials["access_token"]
@@ -330,13 +166,15 @@ class AuthguardIdentity:
         candidates = [key for key in keys if key.key_id == key_id] if key_id else keys
         assert len(candidates) == 1, "AuthN signing key selection was ambiguous"
         key = candidates[0]
-        jwt.decode(
+        claims = jwt.decode(
             token,
             key.key,
             algorithms=["RS256"],
-            issuer=context.endpoint("gateway") + "/auth",
+            issuer=context.endpoint("gateway"),
             audience="sigbot",
         )
+        assert claims["principal_kind"] == "WORKLOAD"
+        assert claims["sub"] == credentials["principal_id"]
         http = attribute_context_pb2.AttributeContext.HttpRequest(
             method="POST",
             path="/internal/datafeed",
@@ -376,8 +214,12 @@ class AuthguardIdentity:
             / ".runtime"
             / f"authguard-delegation-{operator['principal_id']}-{workflow_id}-{digest}.json"
         )
-        credentials["scope_token"] = header
-        path.write_text(json.dumps(credentials))
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(
+                {"principal_id": credentials["principal_id"], "scope_token": header},
+                stream,
+            )
         os.environ[
             "MARKETPULSE_AUTHGUARD_SCOPE_TOKEN_"
             + hashlib.sha256(header.encode()).hexdigest()[:12]

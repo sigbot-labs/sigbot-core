@@ -30,7 +30,7 @@ utoipa.workspace = true
 utoipa-swagger-ui.workspace = true
 
 [dev-dependencies]
-authguard-adapter-rust.workspace = true
+authguard-sdk-rust.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 sqlx.workspace = true

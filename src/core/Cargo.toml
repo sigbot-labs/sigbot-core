@@ -11,7 +11,7 @@ workspace = true
 sigbot-discovery.workspace = true
 tokio-tungstenite = { version = "0.26.2", features = ["rustls-tls-native-roots"] }
 common-context.workspace = true
-authguard-adapter-rust.workspace = true
+authguard-sdk-rust.workspace = true
 # Other modules dependencies.
 common-audit-log.workspace = true
 common-telemetry.workspace = true

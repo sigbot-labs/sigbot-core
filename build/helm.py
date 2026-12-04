@@ -10,22 +10,29 @@ import yaml
 
 
 class ChartPackager:
+    @staticmethod
+    def coordinate(chart, version):
+        path = chart / "values.yaml"
+        values = yaml.safe_load(path.read_text())
+        for image in (values["sigbot"]["image"], values["sigbot"]["web"]["image"]):
+            image["tag"] = version
+            image["digest"] = ""
+        path.write_text(yaml.safe_dump(values, sort_keys=False))
+
     @classmethod
     def main(cls):
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--chart", type=Path, required=True)
         parser.add_argument("--destination", type=Path, required=True)
         parser.add_argument("--version", required=True)
+        parser.add_argument("--app-version")
         args = parser.parse_args()
         args.destination.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="sigbot-chart-") as temporary:
             chart = Path(temporary) / args.chart.name
             shutil.copytree(args.chart, chart)
-            path = chart / "values.yaml"
-            values = yaml.safe_load(path.read_text())
-            values["sigbot"]["image"]["tag"] = args.version
-            values["sigbot"]["web"]["image"]["tag"] = args.version
-            path.write_text(yaml.safe_dump(values, sort_keys=False))
+            app_version = args.app_version or args.version
+            cls.coordinate(chart, app_version)
             subprocess.run(
                 [
                     "helm",
@@ -36,7 +43,7 @@ class ChartPackager:
                     "--version",
                     args.version,
                     "--app-version",
-                    args.version,
+                    app_version,
                 ],
                 check=True,
             )

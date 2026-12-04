@@ -4,7 +4,7 @@ import json
 import os
 import time
 from contextlib import contextmanager
-from verifier.infra.authguard_identity import GatewayClient
+from verifier.infra.authguard_gateway import GatewayClient
 
 
 class WebDeployment:
@@ -15,9 +15,14 @@ class WebDeployment:
         docker = E2EDockerDeployer(context)
 
         images = []
-        for key, service, workload in (
-            ("SIGBOT_WEB_IMAGE", "web", "web"),
-            ("AUTHGUARD_WEB_IMAGE", "sigbot-authguard-web", "authguard_web"),
+        for key, service, workload, release in (
+            ("SIGBOT_WEB_IMAGE", "web", "web", "sigbot"),
+            (
+                "AUTHGUARD_WEB_IMAGE",
+                "sigbot-authguard-web",
+                "authguard_web",
+                "sigbot-authguard",
+            ),
         ):
             reference = os.environ[key]
             image = docker.engine.inspect_image(docker, reference, "linux/amd64")
@@ -58,11 +63,6 @@ class WebDeployment:
 
                 name = context.config["deployment"]["kubernetes"]["workloads"][workload]
                 resource = deployer.resource("deployment", name)
-                release = next(
-                    item["release"]
-                    for item in context.config["deployment"]["components"]
-                    if item["directory"] == "sigbot"
-                )
                 assert (
                     resource["metadata"]["annotations"]["meta.helm.sh/release-name"]
                     == release
@@ -85,7 +85,9 @@ class WebDeployment:
 
         AuthguardDeployment.record_release(context)
         context.evidence("frontend-images.json", json.dumps(images, indent=2))
-        gateway = GatewayClient(context)
+        gateway = GatewayClient(
+            context, AuthguardDeployment.directory(context) / "ca.crt"
+        )
         try:
             deadline = time.monotonic() + context.timeout_seconds
             while time.monotonic() < deadline:
@@ -132,14 +134,9 @@ class WebDeployment:
                 "authguard_web"
             ]
             resource = deployer.resource("deployment", name)
-            release = next(
-                item["release"]
-                for item in context.config["deployment"]["components"]
-                if item["directory"] == "sigbot"
-            )
             assert (
                 resource["metadata"]["annotations"]["meta.helm.sh/release-name"]
-                == release
+                == "sigbot-authguard"
             )
             replicas = resource["spec"].get("replicas", 1)
             command = deployer.kubectl() + [
@@ -159,7 +156,11 @@ class WebDeployment:
 
     @staticmethod
     def wait_remote(context, available):
-        gateway = GatewayClient(context)
+        from verifier.infra.authguard import AuthguardDeployment
+
+        gateway = GatewayClient(
+            context, AuthguardDeployment.directory(context) / "ca.crt"
+        )
         try:
             deadline = time.monotonic() + min(120, context.timeout_seconds)
             while time.monotonic() < deadline:

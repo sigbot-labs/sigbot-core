@@ -1,5 +1,5 @@
 //! Real TCP boundary test with signed Authguard contexts and an isolated SQLite schema.
-use authguard_adapter_rust::{
+use authguard_sdk_rust::sdk::{
     sign_access_context, AccessContext, AccessContextInput, HeaderAccessContextResolver, ACCESS_CONTEXT_HEADER,
 };
 use reqwest::{Client, Method, StatusCode};

@@ -286,10 +286,10 @@ class E2EImagesDefinitions:
                 "jaegertracing_all-in-one:1.64.0",
             ),
             "KAFKA_IMAGE": ("docker.io/apache/kafka:4.1.1", "apache_kafka:4.1.1"),
-            "AUTHGUARD_IMAGE": ("ghcr.io/wl4g/authguard:2.3.2", "authguard:2.3.2"),
+            "AUTHGUARD_IMAGE": ("ghcr.io/wl4g/authguard:2.3.5", "authguard:2.3.5"),
             "AUTHGUARD_WEB_IMAGE": (
-                "ghcr.io/wl4g/authguard-web:2.3.2",
-                "authguard-web:2.3.2",
+                "ghcr.io/wl4g/authguard-web:2.3.5",
+                "authguard-web:2.3.5",
             ),
             "ENVOY_GATEWAY_IMAGE": (
                 "docker.io/envoyproxy/gateway:v1.9.0",
@@ -332,17 +332,19 @@ class E2EImagesDefinitions:
             if os.environ.get("ETCD_PLATFORM") == "linux/arm64":
                 images["ETCD_IMAGE"] = images["ETCD_ARM64_IMAGE"]
             registry = (
-                self.mirror_registry if self.source == "aliyun" else "ghcr.io/wl4g"
+                self.mirror_registry
+                if self.source == "aliyun"
+                else "ghcr.io/sigbot-labs"
             )
             images.update(
-                SIGBOT_IMAGE=f"{registry}/sigbot:{self.version}",
-                SIGBOT_WEB_IMAGE=f"{registry}/sigbot-web:{self.version}",
+                SIGBOT_IMAGE=f"{registry}/sigbot-core:{self.version}",
+                SIGBOT_WEB_IMAGE=f"{registry}/sigbot-core-web:{self.version}",
                 MARKETPULSE_CARRIER_REPOSITORY=f"{registry}/sigbot-marketpulse-carrier",
             )
-            for service in ("TWITTER", "TRUTHSOCIAL", "OPENAI", "MARKET"):
-                images[
-                    f"MARKETPULSE_{service}_IMAGE"
-                ] = f"{registry}/sigbot-mock-{service.lower()}:{self.version}"
+            for service in ("TWITTER", "TRUTHSOCIAL", "OPENAI", "MARKET", "IDENTITY"):
+                images[f"MARKETPULSE_{service}_IMAGE"] = (
+                    f"{registry}/sigbot-mock-{service.lower()}:{self.version}"
+                )
             images.update(
                 MARKETPULSE_POSTGRES_IMAGE=images["POSTGRES_IMAGE"],
                 MARKETPULSE_TIMESCALE_IMAGE=images["TIMESCALE_IMAGE"],
@@ -447,7 +449,7 @@ class E2EImagesDefinitions:
             }
 
             middleware = result.pop("middleware")
-            result["authguard"] = middleware["authguard"]
+            result["authguard-middleware"] = middleware["authguard"]
             result["postgres"] = {"image": image("POSTGRES_IMAGE")}
             result["pgvector"] = {"image": image("PGVECTOR_IMAGE")}
             result["timescaledb"] = {

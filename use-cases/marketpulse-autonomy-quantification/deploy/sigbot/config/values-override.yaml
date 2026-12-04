@@ -1,6 +1,7 @@
 fullnameOverride: sigbot
-authguard:
-  enabled: true
+authguard-middleware:
+  enabled: false
+  fullnameOverride: sigbot-authguard
   envoy_gateway:
     enabled: true
     deployment:
@@ -31,6 +32,7 @@ authguard:
       route:
         enabled: true
   redis_cluster:
+    fullnameOverride: sigbot-redis-cluster
     cluster:
       nodes: 3
       replicas: 0
@@ -43,6 +45,7 @@ authguard:
           cpu: 300m
           memory: 128Mi
   postgresql:
+    fullnameOverride: sigbot-postgresql
     primary:
       persistence:
         enabled: false
@@ -54,9 +57,9 @@ authguard:
           cpu: 500m
           memory: 256Mi
       livenessProbe:
-        timeoutSeconds: 5
+        timeoutSeconds: 30
       readinessProbe:
-        timeoutSeconds: 5
+        timeoutSeconds: 30
 global:
   systemNamespace: e2e-sigbot-system
 middleware:
@@ -110,6 +113,10 @@ postgres:
   auth:
     existingSecret: marketpulse-runtime
   primary:
+    livenessProbe:
+      timeoutSeconds: 30
+    readinessProbe:
+      timeoutSeconds: 30
     persistence:
       enabled: false
     resources:

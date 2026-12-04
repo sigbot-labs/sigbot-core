@@ -44,13 +44,14 @@ class E2ES71TracingVerifier(BaseVerifier):
         pending = dict(producers)
         found = {}
         deadline = time.monotonic() + context.timeout_seconds
-        with httpx.Client(timeout=10, trust_env=False) as client:
+        with httpx.Client(timeout=context.timeout_seconds, trust_env=False) as client:
             while pending:
                 for trace_id, span_ids in list(pending.items()):
                     response = client.get(
                         context.config["observability"]["jaeger_url"]
                         + "/api/traces/"
-                        + trace_id
+                        + trace_id,
+                        params={"raw": "true"},
                     )
                     if response.status_code == 404:
                         continue

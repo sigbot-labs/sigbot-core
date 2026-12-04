@@ -81,6 +81,7 @@ ARG BUILD_ARGS=""
 ARG BUILD_TAG
 ARG BUILD_COMMIT_ID
 ARG SOURCE_DATE_EPOCH
+ARG CARGO_CLEAN_AFTER_BUILD=false
 ENV BUILD_TAG=${BUILD_TAG} BUILD_COMMIT_ID=${BUILD_COMMIT_ID} SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}
 
 ARG TARGETARCH
@@ -102,10 +103,11 @@ RUN --mount=type=cache,id=sigbot-cargo-registry,target=/usr/local/cargo/registry
     --mount=type=cache,id=sigbot-target-${TARGETARCH},target=/usr/src/app/target \
     set -eu; find src benchmarks build migration -type f -exec touch {} +; \
     size=$(du -sk target 2>/dev/null | cut -f1); \
-    if [ "${size:-0}" -gt 20971520 ]; then cargo clean; fi; \
+    if [ "${size:-0}" -gt 20971520 ]; then cargo clean --release; fi; \
     cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')" && \
     CARGO_NET_OFFLINE=true cargo build --locked --release ${BUILD_ARGS} -p sigbot-cmd --bins && \
-    install -m 0755 target/release/${PROJECT_NAME} /usr/local/cargo/bin/${PROJECT_NAME}
+    install -m 0755 target/release/${PROJECT_NAME} /usr/local/cargo/bin/${PROJECT_NAME} && \
+    if [ "${CARGO_CLEAN_AFTER_BUILD}" = true ]; then cargo clean --release; fi
 
 #################################################
 ### STAGE 3: Runtime Image                    ###
@@ -115,7 +117,7 @@ ARG BUILD_PYPI_INDEX_URL=https://pypi.org/simple
 
 # Build project metadata labels.
 ARG PROJECT_NAME=sigbot
-ARG PROJECT_REPO="https://github.com/sigbot-projects/sigbot-core"
+ARG PROJECT_REPO="https://github.com/sigbot-labs/sigbot-core"
 ARG PROJECT_DESC="Sigbot - An Open Source Multi-Strategy, AI-driven Fast Trading Bot written in Rust."
 ARG PROJECT_MAINTAINER="James Wong<jameswong1376@gmail.com>"
 ARG BUILD_COMMIT_ID=""

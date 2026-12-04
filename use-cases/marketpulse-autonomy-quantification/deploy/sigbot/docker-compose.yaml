@@ -114,11 +114,16 @@ services:
     platform: linux/amd64
     profiles: !reset []
     image: ${JAEGER_IMAGE:?select the image catalog}
+    environment: !override
+      COLLECTOR_OTLP_ENABLED: 'true'
+      SPAN_STORAGE_TYPE: badger
+      BADGER_EPHEMERAL: 'true'
+      GOMEMLIMIT: 384MiB
     ports: !override
       - 127.0.0.1:19686:16686
       - 127.0.0.1:14317:4317
     volumes: !reset []
-    mem_limit: 512m
+    mem_limit: 1g
     cpus: '0.5'
   prometheus:
     extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: prometheus}

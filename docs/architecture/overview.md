@@ -27,7 +27,7 @@ Authguard is an independent middleware dependency enabled by the static platform
 Helm release. AuthN, AuthZ, Web, Envoy Gateway and dedicated storage run as real
 services, sharing the platform release namespace by default; tenant Workers keep
 their own namespaces. Gateway serves login, account security and IAM Console
-routes from Authguard Web. Platform-owned theme ConfigMaps customize Hosted Login. Authguard 2.3.2 Web exposes same-origin ESM Module Federation modules. Its independent profile items also supply language, theme, IAM navigation, credentials and sign-out; Sigbot retains the dropdown shell, Paper/Live and session ownership.
+routes from Authguard Web. Platform-owned theme ConfigMaps customize Hosted Login. Authguard 2.3.5 Web exposes same-origin ESM Module Federation modules. Its independent profile items also supply language, theme, IAM navigation, credentials and sign-out; Sigbot retains the dropdown shell, Paper/Live and session ownership.
 Sigbot keeps its header and workspace state; the remote owns its isolated management sidebar/pages.
 One personal menu controls Paper/Live, language, appearance and management credentials.
 E2E generates mock domains, certificates and users locally and runs these internal

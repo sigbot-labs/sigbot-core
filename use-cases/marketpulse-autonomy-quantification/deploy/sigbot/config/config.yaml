@@ -50,8 +50,18 @@ deployment:
   - mock-truthsocial-api
   - mock-openai-api
   - mock-market-api
+  - mock-identity-api
   - authguard
   components:
+  - directory: mock-identity-api
+    release: mock-identity-api
+    images:
+      image: MARKETPULSE_IDENTITY_IMAGE
+    build:
+      dockerfile: deploy/mock-identity-api/Dockerfile
+      context: .
+      args:
+        PYTHON_IMAGE: PYTHON_IMAGE
   - directory: authguard
     release: authguard
     backends:
@@ -66,6 +76,15 @@ deployment:
       context: .
       args:
         PYTHON_IMAGE: PYTHON_IMAGE
+  - directory: sigbot
+    release: sigbot-authguard
+    backends: [kubernetes]
+    catalog_values: true
+    images: {}
+    values_files:
+    - deploy/sigbot/config/values-override.yaml
+    - .runtime/authguard-values.yaml
+    - deploy/sigbot/config/authguard-middleware-values.yaml
   - directory: sigbot
     release: sigbot
     images:

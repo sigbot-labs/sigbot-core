@@ -22,6 +22,8 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(self.version.determine(title, "1.0.0", tags, [])["version"], expected)
         self.assertEqual(self.version.determine("feat: retry", "1.0.0", tags, ["v1.10.0"])["version"], "1.10.0")
         self.assertEqual(self.version.determine("fix: first release", "1.0.0", [], [])["tag"], "v1.0.0")
+        self.assertEqual(self.version.determine("fix: first release", "1.0.0", [], [])["published"], "false")
+        self.assertEqual(self.version.determine("feat: rerun", "1.0.0", tags, ["v1.10.0"])["published"], "true")
 
     def test_pr_comment_rejects_older_runs_and_retains_both_phases(self):
         program = """

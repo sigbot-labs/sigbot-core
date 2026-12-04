@@ -1,5 +1,5 @@
 //! Actual TCP, SQLite, migrations and signed identity; no stubbed business responses.
-use authguard_adapter_rust::{
+use authguard_sdk_rust::sdk::{
     sign_access_context, AccessContext, AccessContextInput, HeaderAccessContextResolver, ACCESS_CONTEXT_HEADER,
 };
 use reqwest::{Client, Method, StatusCode};
@@ -182,11 +182,11 @@ async fn workspace_views_preserve_scope_trace_and_per_viewer_read_idempotency() 
     let path = format!("/api/v1/workflows/{workflow}/events?env=dev");
     use sigbot_core::modules::workflow::handler::workflow::{IWorkflowHandler, WorkflowHandler};
     let resource = format!("urn:iam:default:sigbot:global:{tenant}:api/v1/workflows/{workflow}/events");
-    let identity = sigbot_core::context::identity::RequestIdentity::new(authguard_adapter_rust::RequestAccess {
+    let identity = sigbot_core::context::identity::RequestIdentity::new(authguard_sdk_rust::sdk::RequestAccess {
         principal_id: "alice".into(),
         action: "sigbot:read".into(),
         resource_urn: resource.clone(),
-        grants: authguard_adapter_rust::AccessGrantSet::new(
+        grants: authguard_sdk_rust::sdk::AccessGrantSet::new(
             vec![
                 resource,
                 format!("urn:iam:default:sigbot:global:{tenant}:environment/dev/**"),

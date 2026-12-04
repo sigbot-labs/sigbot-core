@@ -31,11 +31,11 @@ x-redis: &redis
 services:
   sigbot-authguard:
     <<: *authguard
-    command: [authz, --config, /etc/authguard/authguard.yaml]
+    command: [--config, /etc/authguard/authguard.yaml, authz]
     ports: ['127.0.0.1:18485:9090', '127.0.0.1:18489:8080']
   sigbot-authguard-authn:
     <<: *authguard
-    command: [authn, --config, /etc/authguard/authguard.yaml]
+    command: [--config, /etc/authguard/authguard.yaml, authn]
     ports: ['127.0.0.1:18484:8082']
   sigbot-authguard-web:
     image: ${AUTHGUARD_WEB_IMAGE:?select Authguard Web image}

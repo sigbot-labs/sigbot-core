@@ -1,8 +1,8 @@
-use authguard_adapter_rust::sign_access_context;
-use authguard_adapter_rust::AccessContext;
-use authguard_adapter_rust::AccessContextInput;
-use authguard_adapter_rust::HeaderAccessContextResolver;
-use authguard_adapter_rust::ACCESS_CONTEXT_HEADER;
+use authguard_sdk_rust::sdk::sign_access_context;
+use authguard_sdk_rust::sdk::AccessContext;
+use authguard_sdk_rust::sdk::AccessContextInput;
+use authguard_sdk_rust::sdk::HeaderAccessContextResolver;
+use authguard_sdk_rust::sdk::ACCESS_CONTEXT_HEADER;
 use axum::http::HeaderMap;
 use axum::http::HeaderValue;
 use axum::http::Method;
@@ -51,12 +51,12 @@ struct ScopeTokenFixture {
     encoded: String,
 }
 #[async_trait::async_trait]
-impl authguard_adapter_rust::ScopeTokenClient for ScopeTokenFixture {
-    async fn resolve_scope(&self, token: &str) -> Result<String, authguard_adapter_rust::AccessError> {
+impl authguard_sdk_rust::sdk::ScopeTokenClient for ScopeTokenFixture {
+    async fn resolve_scope(&self, token: &str) -> Result<String, authguard_sdk_rust::sdk::AccessError> {
         if token == "isolated-scope-token" {
             Ok(self.encoded.clone())
         } else {
-            Err(authguard_adapter_rust::AccessError::InvalidContext(
+            Err(authguard_sdk_rust::sdk::AccessError::InvalidContext(
                 "invalid fixture token".into(),
             ))
         }
@@ -76,8 +76,8 @@ async fn bearer_bridge_uses_the_official_signed_header_and_grpc_scope_resolvers(
         provider: sigbot_core::config::authguard::AuthguardProviderKind::Grpc,
         ..Default::default()
     };
-    let resolver = authguard_adapter_rust::GrpcAccessContextResolver::new(Arc::new(ScopeTokenFixture {
-        encoded: authguard_adapter_rust::encode_access_context(&context).unwrap(),
+    let resolver = authguard_sdk_rust::sdk::GrpcAccessContextResolver::new(Arc::new(ScopeTokenFixture {
+        encoded: authguard_sdk_rust::sdk::encode_access_context(&context).unwrap(),
     }));
     let provider = AuthguardProvider::with_resolver(config, Arc::new(resolver));
     assert_eq!(

@@ -1,10 +1,10 @@
 //! Explicit trusted identity passed from HTTP middleware to business handlers.
 use anyhow::ensure;
 use anyhow::Result;
-use authguard_adapter_rust::AccessGrantSet;
-use authguard_adapter_rust::RequestAccess;
-use authguard_adapter_rust::ResourceUrn;
-use authguard_adapter_rust::UrnPattern;
+use authguard_sdk_rust::sdk::AccessGrantSet;
+use authguard_sdk_rust::sdk::RequestAccess;
+use authguard_sdk_rust::sdk::ResourceUrn;
+use authguard_sdk_rust::sdk::UrnPattern;
 use std::str::FromStr;
 use uuid::Uuid;
 

@@ -4,14 +4,14 @@
 
 用例不依赖生产域名、既有登录状态、相邻仓库 checkout 或人工准备的数据库。`config.yaml` 定义 mock 域名 `sigbot.e2e.test` 和端口；runner 生成证书、私有测试凭据及 Authguard 用户/权限。真实 AuthN/AuthZ/Web、Envoy、数据库、缓存、消息系统和正式业务组件均由用例部署，外部 Twitter/TruthSocial/OpenAI、行情及政策 API 明确模拟。Binance/Hyperliquid 的正式 SDK 访问本地 mock，政策源使用用例 CA 签发的证书验证 HTTPS，不关闭证书校验。
 
-Helm 默认安装 Authguard 子 Chart；Docker 运行相同 Authguard 服务和真实 Envoy 数据面。登录页和 `Access Management` 的 Principal/Policy 页面均经同源 Gateway 到 Authguard Web。主题从正式 Chart 的 ConfigMap 加载。浏览器通过进程内 DNS 映射访问 mock 域名，不修改宿主机 hosts；测试用户由真实 AuthN 注册，不要求 `MARKETPULSE_BROWSER_STORAGE_STATE`。内部 Datafeed 凭据由真实 AuthZ Check 签发，按工作流授权，用例不自行 HMAC 签名。
+Kubernetes 用例显式安装独立的 Authguard 中间件 Release；Docker 运行相同 Authguard 服务和真实 Envoy 数据面。登录页和 `Access Management` 的 Principal/Policy 页面均经同源 Gateway 到 Authguard Web。主题从正式 Chart 的 ConfigMap 加载。浏览器通过进程内 DNS 映射访问 mock 域名，不修改宿主机 hosts；测试用户由真实 AuthN 注册，不要求 `MARKETPULSE_BROWSER_STORAGE_STATE`。内部 Datafeed 凭据由真实 AuthZ Check 签发，按工作流授权，用例不自行 HMAC 签名。
 
 ## 执行
 
 唯一 `web` 场景在一个全新浏览器会话中，经 HTTPS Gateway 访问 Sigbot 与 Authguard，
 使用前序场景产生的真实业务事实。验收 Overview、行情/新闻、连接、Workflow 事件、通知、Worker，
 以及五节点配置保存/重开、实际启停请求和模式冲突拒绝。
-Authguard 2.3.2 通过同源 Envoy 加载 ESM Module Federation remote；Shadow DOM 与 MemoryRouter 拥有管理区域，Sigbot 保留 Header 和工作区状态。侧栏、个人菜单激活同一访问管理路由。
+Authguard 2.3.5 通过同源 Envoy 加载 ESM Module Federation remote；Shadow DOM 与 MemoryRouter 拥有管理区域，Sigbot 保留 Header 和工作区状态。侧栏、个人菜单激活同一访问管理路由。
 Paper/Live、ZH/EN、白天/暗夜、Access Management 和管理凭据均位于个人菜单；
 凭据仅在内存中保存并以密码框输入，登录不会自动授予 IAM 权限。
 浏览器不拦截 API，全部截图集中在 `reports/<UTC时间>/web/`。
@@ -30,7 +30,7 @@ make e2e-k8s E2E_ARGS='--reuse-build' E2E_TIMEOUT=360
 make e2e E2E_ARGS='--reuse-environment --reuse-build --rounds 2'
 ```
 
-`make e2e` 顺序运行 Docker 和 Kubernetes。平台默认场景见 `deploy/sigbot/config/matrix.json`：Docker 与 Kubernetes 各 12 组纵向场景（原有断言保留在对应场景内）。`runner.py` 本身支持重复/逗号分隔 `--scenario`、`--rounds`、`--deployer docker|kubernetes`、`--timeout`、`--deploy`、`--reuse-build`、`--cleanup-after-run`。例如：
+`make e2e` 顺序运行 Docker 和 Kubernetes。平台默认场景见 `deploy/sigbot/config/matrix.json`：Docker 与 Kubernetes 各 13 组纵向场景（原有断言保留在对应场景内）。`runner.py` 本身支持重复/逗号分隔 `--scenario`、`--rounds`、`--deployer docker|kubernetes`、`--timeout`、`--deploy`、`--reuse-build`、`--cleanup-after-run`。例如：
 
 ```bash
 cd use-cases/marketpulse-autonomy-quantification
@@ -106,7 +106,7 @@ Runtime 启动全部九类组件并等待私有业务健康检查，再验证真
 
 case 已直接位于 `use-cases/marketpulse-autonomy-quantification/`，移除旧 `e2e/` 外层。`verifier/context.py` 集中定义 `VerificationContext` 与 `BaseVerifier`。每个 `E2ESNNDescriptionVerifier` 依次执行 `deploy(context)`、`init(context)`、`verify(context)`。场景按工作流配置/启动、市场数据、评估决策、执行结算、交付审计、故障恢复与回放纵向组织，另有基础设施、Web 和 OTEL。原有契约校验合并到对应场景，业务 PG/Redis 数据由产生它的场景负责校验。
 
-`otel-metrics`、`otel-tracing`、`otel-logs` 依赖同轮次的 `workflow-start,market-data,decision,execution-settlement,delivery-audit`。默认矩阵紧接主链检查其快照，避免长时间恢复/回放期间 Jaeger 的有界内存存储淘汰早期 span。Prometheus 精确核对快照时点的已提交成交订单数和成交量；Jaeger 必须包含每个已声明的生产者 span；日志必须匹配归属当前运行的正式镜像工作负载。真实进程统一 `OTEL_TRACES_SAMPLER=always_on`，缺少指标或 span 时明确失败。两种后端均包含业务链和 OTEL；Kubernetes 另验 Controller/CNI。矩阵定义本身不证明完整实际运行通过。
+`otel-metrics`、`otel-tracing`、`otel-logs` 依赖同轮次的 `workflow-start,market-data,decision,execution-settlement,delivery-audit`。默认矩阵紧接主链检查其快照。两种后端的用例 collector 均使用 Jaeger 原生临时 Badger 存储，容器上限为 1 GiB、Go 内存预算为 384 MiB，避免大查询复制整条内存 trace。追踪验收在配置的场景超时内读取原始导出 span。Prometheus 精确核对快照时点的已提交成交订单数和成交量；Jaeger 必须包含每个已声明的生产者 span；日志必须匹配归属当前运行的正式镜像工作负载。真实进程统一 `OTEL_TRACES_SAMPLER=always_on`，缺少指标或 span 时明确失败。两种后端均包含业务链和 OTEL；Kubernetes 另验 Controller/CNI。矩阵定义本身不证明完整实际运行通过。
 
 `IMAGE_SOURCE` 优先于 `IN_GFW`/`IN_CN_GFW`；未指定时探测 registry，HTTP 200/401 代表海外可用。缺失的构建输入通过 `~/mirror-pull.sh` 获取。跳板工具已支持 digest 源，校验源与 mirror 的配置 digest 以及本地 manifest 身份后绑定平台专用别名，保留原始 pin 证据。Compose 路径相对第一个组件文件解析，统一由 `runner.py` 按配置组装。
 
@@ -131,10 +131,12 @@ TimescaleDB 的验收端口转发走 Kubernetes API 的 TLS 隧道；Pod 回环�
 
 个人菜单组合官方 LanguageMenuItem、ThemeMenuItem、AccessManagementMenuItem、ApiTokenMenuItem 与 SignOutMenuItem。Sigbot 拥有菜单容器、Paper/Live 确认、导航和会话清理；首次菜单或页面激活前不加载 remote。受控属性与回调同步语言/主题，菜单专属 Shadow 样式保留中文/英文子集与图标主题，未复制上游控件。
 
-Chart 与官方 AuthN/AuthZ/Web 镜像固定为 2.3.2。远程入口为
+Chart 与官方 AuthN/AuthZ/Web 镜像固定为 2.3.5。远程入口为
 /auth/assets/authguard-remoteEntry.js，管理 API 使用 /auth/management/api/*，
 业务 /api/* 仍归 Sigbot。Host 的 React / React DOM 对齐 19.3.0 单例，
 使用 @module-federation/vite 1.25.0 和 loaded-first 共享策略。
 不依赖 iframe、postMessage、相邻 checkout 或定制 Authguard Web 镜像。
 个人菜单宽 240px；两种语言均显示 中文 | EN，主题按钮仅显示图标并保留可访问名称。
 模块联邦验收仍由 runner.py --scenario web 执行，截图归本轮时间戳报告。
+
+业务 Chart 以 `authguard-middleware` 别名固定 `authguard-charts`，默认 `enabled=false`。Kubernetes 用例分别拥有 `sigbot-authguard` 和 `sigbot` 两个 Helm Release，普通业务升级不会升级或删除 IAM。用户使用 Authorization Code + S256 PKCE；显式的 mock 身份目录按 Workflow 提供独立 WORKLOAD 候选，真实 Authguard 物化 UUID v7 身份并应用授权，再由固定版本的官方 Python SDK 使用 `private_key_jwt` 获取短期凭据。用例生成的私钥仅保存在 owner-only 私有 runtime；两类业务 token 都从 `/auth/oidc/token` 获取。

@@ -8,6 +8,7 @@ CONTAINER_CLI ?= docker
 VERSION ?= $(shell sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 CARGO_PROFILE ?= dev
 BUILD_JOBS ?= 2
+CARGO_CLEAN_AFTER_BUILD ?= false
 CARGO_ARGS ?=
 E2E_ARGS ?=
 E2E_TIMEOUT ?= 600
@@ -78,7 +79,7 @@ build-web: web-deps
 build-image: build-runtime-image build-web-image
 build-runtime-image:
 	@$(MAKE) --no-print-directory rust-target-guard
-	@set -eu; $(IMAGE_SETUP); $(CONTAINER_CLI) build --platform linux/amd64 $(PROXY_ARGS) -f deploy/docker/Dockerfile --build-arg BUILD_JOBS='$(BUILD_JOBS)' --build-arg RUST_BUILDER_IMAGE="$$RUST_BUILDER_IMAGE" --build-arg RUNTIME_IMAGE="$$RUNTIME_IMAGE" --build-arg BUILD_MIRROR_URL='$(BUILD_MIRROR_URL)' --build-arg BUILD_PYPI_INDEX_URL='$(BUILD_PYPI_INDEX_URL)' --build-arg BUILD_COMMIT_ID="$$(git rev-parse HEAD)" --build-arg BUILD_TAG='$(VERSION)' -t "$$SIGBOT_IMAGE" .
+	@set -eu; $(IMAGE_SETUP); $(CONTAINER_CLI) build --platform linux/amd64 $(PROXY_ARGS) -f deploy/docker/Dockerfile --build-arg BUILD_JOBS='$(BUILD_JOBS)' --build-arg CARGO_CLEAN_AFTER_BUILD='$(CARGO_CLEAN_AFTER_BUILD)' --build-arg RUST_BUILDER_IMAGE="$$RUST_BUILDER_IMAGE" --build-arg RUNTIME_IMAGE="$$RUNTIME_IMAGE" --build-arg BUILD_MIRROR_URL='$(BUILD_MIRROR_URL)' --build-arg BUILD_PYPI_INDEX_URL='$(BUILD_PYPI_INDEX_URL)' --build-arg BUILD_COMMIT_ID="$$(git rev-parse HEAD)" --build-arg BUILD_TAG='$(VERSION)' -t "$$SIGBOT_IMAGE" .
 build-web-image:
 	@set -eu; $(IMAGE_SETUP); $(CONTAINER_CLI) build --platform linux/amd64 $(PROXY_ARGS) -f web/deploy/Dockerfile --build-arg NODE_IMAGE="$$WEB_NODE_IMAGE" --build-arg WEB_IMAGE="$$WEB_RUNTIME_IMAGE" -t "$$SIGBOT_WEB_IMAGE" .
 
@@ -110,6 +111,7 @@ test-rust: e2e-deps
 	PYTHONPATH="$$("$(E2E_PYTHON)" -c 'import os, site; print(os.pathsep.join([*site.getsitepackages(), os.environ.get("PYTHONPATH", "")]))')" $(CARGO) test --locked --workspace --no-fail-fast $(CARGO_ARGS)
 test-python:
 	$(PYTHON) -m unittest discover -s .github/scripts -p '*_test.py' -v
+	$(PYTHON) -m unittest discover -s tests/build -p '*_test.py' -v
 test-web:
 	@test -n "$(SIGBOT_WEB_URL)" || { echo "test-web requires SIGBOT_WEB_URL for a deployed business Gateway; prepare it with the case runner."; exit 1; }
 	$(MAKE) --no-print-directory web-test-deps
@@ -129,7 +131,7 @@ package-chart: lint-helm
 	$(E2E_PYTHON) build/helm.py --chart '$(HELM_CHART)' --destination '$(RELEASE_DIR)' --version '$(VERSION)'
 release: build-image package-chart
 	@set -eu; $(IMAGE_SETUP); $(CONTAINER_CLI) push "$$SIGBOT_IMAGE"; $(CONTAINER_CLI) push "$$SIGBOT_WEB_IMAGE"
-	helm push '$(RELEASE_DIR)/sigbot-$(VERSION).tgz' oci://ghcr.io/wl4g/charts
+	helm push '$(RELEASE_DIR)/sigbot-core-charts-$(VERSION).tgz' oci://ghcr.io/sigbot-labs
 clean:
 	$(CARGO) clean
 	$(PYTHON) -c 'import shutil; shutil.rmtree("web/dist", ignore_errors=True)'

@@ -1,5 +1,5 @@
 apiVersion: v2
-name: sigbot
+name: sigbot-core-charts
 description: A Helm chart for SigBot - An Open Source Multi-Strategy, AI-driven Fast
   Trading Bot
 type: application
@@ -14,10 +14,11 @@ maintainers:
 - name: SigBot Team
   email: jameswong1376@gmail.com
 dependencies:
-- name: authguard
-  version: 2.3.2
-  repository: oci://ghcr.io/wl4g/charts
-  condition: authguard.enabled
+- name: authguard-charts
+  alias: authguard-middleware
+  version: 2.3.5
+  repository: oci://ghcr.io/wl4g
+  condition: authguard-middleware.enabled
 - name: postgresql
   alias: postgres
   version: 18.8.13

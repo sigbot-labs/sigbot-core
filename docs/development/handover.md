@@ -6,6 +6,21 @@
 
 <a id="acceptance"></a>
 
+
+## 2026-12-05：Authguard 2.3.5、独立 IAM 与测试产物晋升
+
+Authguard Chart、官方 AuthN/AuthZ/Web 镜像固定为 2.3.5；Rust/Python 官方 SDK 固定提交 `322bae21b0d9f3842e3c95ed1fe4d488cd3514e0`。Chart OCI digest 为 `sha256:bda54ce70af4810228a84558416fb3c63a74f5782116d15378978a228adb93a0`，归档 SHA-256 为 `f5c2d483e03fde537ba2ed58e631a237ddc7877fb5507016faa149ddde8ab8fb`，Chart.lock 由原生 Helm 更新生成。
+
+业务 Chart 使用唯一的 `authguard-middleware` 入口，默认关闭。用例在默认 Colima 的独立 Namespace 内部署 `sigbot-authguard`、`sigbot` 两个 release，业务升级与 IAM 生命周期分离。真实用户通过 Authorization Code + S256 PKCE 登录；各 Workflow 使用独立 WORKLOAD Principal、公钥和官方 SDK 的 private_key_jwt。目录凭据通过 Secret/env 注入，生成的私钥仅留在 owner-only 用例运行目录。Helm 配置采用 JSON 形式的合法 YAML，确保 JWK 的 n 字段不被 YAML 1.1 解析为布尔键；IAM 滚动更新后刷新对应本地验收通道。
+
+PR 每次更新检查精确 head 并取消旧运行，发布 amd64/arm64 dirty runtime/Web indexes 和 dirty Helm archive。合并后串行验证成功 CI 与合并树，晋升同一组已测 platform manifests，协调正式 Chart/image 版本，回拉核验后清理本 PR 的所有 dirty 版本。三个业务包属于 `ghcr.io/sigbot-labs/{sigbot-core,sigbot-core-web,sigbot-core-charts}`。
+
+[本轮 Kubernetes 完整冷部署验收](../../use-cases/marketpulse-autonomy-quantification/reports/20261204185852/summary.md) 为 **13/13 PASS、37 张真实截图**，包括真实 PKCE、工作负载身份、管理界面联邦集成、指标/追踪/日志、Redis 全停改址、补偿和两轮重放。Collector 使用原生临时 Badger 存储，保留 100% 采样，读取原始导出 span；数据库探针按共享开发 VM 设置 30 秒预算。该轮两套 PostgreSQL 和 Jaeger 均零重启。
+
+[本轮 Docker 完整冷部署验收](../../use-cases/marketpulse-autonomy-quantification/reports/20261204195707/summary.md) 为 **13/13 PASS、37 张真实截图**。AuthN 热更新后经实际 HTTPS Gateway 等待就绪，再使用官方 SDK 申请 token；三次独立热更新/鉴权回归均通过。产品浏览器最终复验 **8/8 PASS**，Docker/Kubernetes 合计保留 **74 张真实截图**。
+
+工作区原生 Rust 全目标构建/测试、Rust/Web 格式、Clippy correctness、TypeScript/Vite，以及 22 项 CI/发布/Chart 回归检查通过。技能校验覆盖固定依赖/lock/tgz、默认关闭与启用渲染、主题仅挂载到 Authguard Web。远端 CI、合并与发布状态以新 PR 的实际检查和 Release 结果为准。
+
 ## 2026-12-01：租户 API 方案与远端 E2E 修复
 
 [租户 API 实施方案](tenant-api-runtime-plan.md)明确平台/租户 API 的模块边界、Core DAO 所有权、Authguard 双向认证、短期 JWT 续约与九组件领域原子命令。该方案不代表独立 Tenant API 和九组件数据库路径迁移已经完成；Authguard 信任域及 WORKLOAD 的真实凭据来源仍待明确。平台入口已重命名为 `SigbotPlatformApiServer`，未保留旧名别名。

@@ -6,14 +6,14 @@ This case keeps component deployments, vertical scenarios and run evidence toget
 
 The runner prepares mock DNS (`sigbot.e2e.test`), test certificates, private credentials and real Authguard users/grants. No production domain, pre-existing browser session, adjacent repository checkout, hosts-file modification or manually prepared database is required. AuthN/AuthZ/Web, Envoy, storage, caches, messaging and Sigbot components run for real. Only external social, market/policy and model APIs are explicit mocks; official exchange SDKs still execute their real transport and normalization logic. Policy HTTPS trusts the generated CA and keeps certificate validation enabled.
 
-The Helm platform installs Authguard by default; Docker uses the same Authguard runtime and a real Envoy data plane. Hosted Login, account security and the account menu's `Access Management` pages traverse that Gateway. The formal chart supplies the application theme ConfigMap. The runner registers test identities and obtains scoped internal Datafeed grants through the actual AuthZ Check API; it does not HMAC-sign fake contexts. Browser DNS mapping is process-local. `MARKETPULSE_BROWSER_STORAGE_STATE` is unnecessary.
+The Kubernetes case explicitly installs an independent Authguard middleware release; Docker uses the same Authguard runtime and a real Envoy data plane. Hosted Login, account security and the account menu's `Access Management` pages traverse that Gateway. The formal chart supplies the application theme ConfigMap. The runner registers test identities and obtains scoped internal Datafeed grants through the actual AuthZ Check API; it does not HMAC-sign fake contexts. Browser DNS mapping is process-local. `MARKETPULSE_BROWSER_STORAGE_STATE` is unnecessary.
 
 ## Run
 
 The single `web` journey uses one fresh browser session through the HTTPS Gateway.
 It checks actual Overview counts, persisted prices/news, connections, workflow events,
 notification receipts, workers, five-node configuration persistence, start/stop requests
-and mode mismatch rejection. Authguard 2.3.2 Access Management loads as an ESM Module Federation remote through
+and mode mismatch rejection. Authguard 2.3.5 Access Management loads as an ESM Module Federation remote through
 the same Envoy origin. Its Shadow DOM and MemoryRouter own the management body;
 Sigbot retains its header and workspace state. Sidebar/profile entries use one route.
 Paper/Live, ZH/EN, light/dark, Access Management and management credentials share the
@@ -109,7 +109,7 @@ X uses the official `https://api.x.com/2/openapi.json` snapshot with version/tim
 
 The case now lives directly under `use-cases/marketpulse-autonomy-quantification/`; the previous `e2e/` wrapper is removed. `verifier/context.py` owns `VerificationContext` and `BaseVerifier`. Every `E2ESNNDescriptionVerifier` executes `deploy(context)`, `init(context)`, then `verify(context)`. The approved vertical scenario CLI names replace the former component-level commands. Contract assertions are consolidated into their owning business scenario; SQL/cache checks stay with the scenario that produces those facts.
 
-`otel-metrics`, `otel-tracing` and `otel-logs` run after `workflow-start,market-data,decision,execution-settlement,delivery-audit` in the same round. The default matrix verifies this pipeline snapshot before long recovery/replay fixtures can evict early spans from Jaeger's bounded memory store. Prometheus checks exact committed-order counts and execution volume at the snapshot; Jaeger must contain every claimed producer span; logs must match expected messages from owned official-image workloads. All real processes use `OTEL_TRACES_SAMPLER=always_on`. Missing instrumentation fails verification. Both backends include the whole business chain and OTEL; Kubernetes additionally verifies Controller and CNI. A matrix definition alone does not prove a complete live run passed.
+`otel-metrics`, `otel-tracing` and `otel-logs` run after `workflow-start,market-data,decision,execution-settlement,delivery-audit` in the same round. The default matrix verifies this pipeline snapshot before long recovery/replay fixtures. Both case collectors use Jaeger's ephemeral Badger store, a 1 GiB container limit and a 384 MiB Go memory budget to avoid copying a live in-memory trace during large queries. Trace verification reads raw exported spans within the configured scenario timeout. Prometheus checks exact committed-order counts and execution volume at the snapshot; Jaeger must contain every claimed producer span; logs must match expected messages from owned official-image workloads. All real processes use `OTEL_TRACES_SAMPLER=always_on`. Missing instrumentation fails verification. Both backends include the whole business chain and OTEL; Kubernetes additionally verifies Controller and CNI. A matrix definition alone does not prove a complete live run passed.
 
 `IMAGE_SOURCE` overrides `IN_GFW`/`IN_CN_GFW`; otherwise the registry probe treats HTTP 200/401 as global availability. Missing build inputs go through `~/mirror-pull.sh`. The mirror helper supports immutable digest sources and verifies source/mirror image configuration digests and local manifest identity before binding platform-specific aliases. Compose files resolve paths relative to the first component file, so use `runner.py` to assemble the deployment plan.
 
@@ -134,7 +134,7 @@ TimescaleDB acceptance uses the Kubernetes API TLS tunnel. The case permits pass
 
 The profile dropdown composes the released LanguageMenuItem, ThemeMenuItem, AccessManagementMenuItem, ApiTokenMenuItem and SignOutMenuItem. Sigbot owns the dropdown, Paper/Live confirmation, navigation and session cleanup. Menu/page imports remain lazy until first activation; controlled callbacks synchronize preferences. A small menu-only shadow stylesheet retains the requested Chinese/English subset and icon themes without copying upstream controls.
 
-The chart and official AuthN/AuthZ/Web images are pinned to 2.3.2. The remote entry is
+The chart and official AuthN/AuthZ/Web images are pinned to 2.3.5. The remote entry is
 /auth/assets/authguard-remoteEntry.js; management calls use /auth/management/api/*,
 leaving /api/* owned by Sigbot. Host React and React DOM use the remote-compatible
 19.3.0 singleton, with @module-federation/vite 1.25.0 and loaded-first sharing.
@@ -142,3 +142,5 @@ No iframe, postMessage bridge, adjacent checkout, or custom Authguard Web image 
 The profile menu is 240px wide, uses identical 中文 | EN labels in either locale,
 and exposes icon-only Light/Dark controls with accessible names.
 Federation checks remain inside runner.py --scenario web and its timestamped report.
+
+The business chart vendors `authguard-charts` as the opt-in `authguard-middleware` dependency. The Kubernetes case owns separate `sigbot-authguard` and `sigbot` Helm releases; ordinary Sigbot upgrades keep `authguard-middleware.enabled=false`. User access uses Authorization Code + S256 PKCE. The explicit mock identity directory supplies a distinct WORKLOAD candidate per workflow; real Authguard materializes its UUID v7 identity, applies grants and issues workload tokens through `private_key_jwt` using the pinned Python SDK. Its generated private key stays in the owner-only case runtime. Browser and workload tokens both come from `/auth/oidc/token`; no legacy password grant is used.

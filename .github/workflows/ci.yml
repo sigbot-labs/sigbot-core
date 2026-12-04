@@ -1,4 +1,5 @@
 name: Pull Request
+run-name: "PR #${{ github.event.pull_request.number }} @ ${{ github.event.pull_request.head.sha }}"
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -17,11 +18,21 @@ env:
   CARGO_INCREMENTAL: 0
   IN_CN_GFW: "false"
   IMAGE_SOURCE: global
+  REGISTRY: ghcr.io/sigbot-labs
+  IMAGE_NAME: sigbot-core
 jobs:
   verify:
     name: Build and test all modules
     runs-on: ${{ vars.SIGBOT_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 240
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      dirty_tag: ${{ steps.source.outputs.dirty_tag }}
+      dirty_chart_version: ${{ steps.source.outputs.dirty_chart_version }}
+      runtime_digest: ${{ steps.push.outputs.runtime_digest }}
+      web_digest: ${{ steps.push.outputs.web_digest }}
     env:
       # Native PyO3 tests use Ubuntu's Python 3.12 ABI.
       PYTHON: /usr/bin/python3.12
@@ -47,9 +58,15 @@ jobs:
           "$PYTHON" -m pip install --user --break-system-packages -r src/component/strategy/runner/requirements.txt
           docker compose version
       - name: Name the PR test artifacts
+        id: source
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: echo "VERSION=dirty-${HEAD_SHA:0:8}" >> "$GITHUB_ENV"
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 .github/scripts/release-source.py
+      - name: Set coordinated test versions
+        run: |
+          echo 'VERSION=${{ steps.source.outputs.dirty_tag }}' >> "$GITHUB_ENV"
       - name: Build every module
         id: build
         run: |
@@ -111,6 +128,36 @@ jobs:
             "$case_python" "$case_root/runner.py" --deployer docker --reuse-environment --reuse-build --cleanup || cleanup_status=1
             exit "$cleanup_status"
           fi
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push the tested amd64 images
+        id: push
+        run: |
+          for kind in runtime web; do
+            name="$IMAGE_NAME"; if [[ "$kind" == web ]]; then name="${name}-web"; fi
+            reference="${REGISTRY}/${name}:${VERSION}"
+            docker push "$reference"
+            digest=$(docker inspect "$reference" --format '{{json .RepoDigests}}' | \
+              jq -er --arg prefix "${REGISTRY}/${name}@" '.[] | select(startswith($prefix)) | split("@")[1]')
+            echo "${kind}_digest=${digest}" >> "$GITHUB_OUTPUT"
+          done
+      - name: Package the dirty chart
+        env:
+          CHART_VERSION: ${{ steps.source.outputs.dirty_chart_version }}
+        run: |
+          python3 build/helm.py --chart deploy/helm/sigbot --destination dist \
+            --version "$CHART_VERSION" --app-version "$VERSION"
+          helm show chart "dist/${IMAGE_NAME}-charts-${CHART_VERSION}.tgz"
+      - name: Push the tested Helm archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHART_VERSION: ${{ steps.source.outputs.dirty_chart_version }}
+        run: |
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm push "dist/${IMAGE_NAME}-charts-${CHART_VERSION}.tgz" "oci://${REGISTRY}"
       - name: Upload test and E2E evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -130,10 +177,98 @@ jobs:
             use-cases/marketpulse-autonomy-quantification/reports/**/sigbot-image.json
             use-cases/marketpulse-autonomy-quantification/reports/**/gateway-requests.json
             use-cases/marketpulse-autonomy-quantification/reports/**/federation.json
+            dist/*.tgz
           if-no-files-found: ignore
+  build-arm64:
+    name: Build arm64 images
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      runtime_digest: ${{ steps.runtime.outputs.digest }}
+      web_digest: ${{ steps.web.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Identify PR artifacts
+        id: source
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/release-source.py
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push arm64 runtime digest
+        id: runtime
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/arm64
+          build-args: |
+            RUST_BUILDER_IMAGE=docker.io/library/rust:1.99.1-slim
+            BUILD_COMMIT_ID=${{ github.event.pull_request.head.sha }}
+            BUILD_TAG=${{ steps.source.outputs.dirty_tag }}
+            PROJECT_REPO=${{ github.server_url }}/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          cache-from: type=gha,scope=sigbot-runtime-arm64
+          cache-to: type=gha,mode=max,scope=sigbot-runtime-arm64,ignore-error=true
+      - name: Build and push arm64 web digest
+        id: web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/deploy/Dockerfile
+          platforms: linux/arm64
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-web,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          cache-from: type=gha,scope=sigbot-web-arm64
+          cache-to: type=gha,mode=max,scope=sigbot-web-arm64,ignore-error=true
+  publish-dirty:
+    name: Publish both multi-architecture dirty indexes
+    needs: [verify, build-arm64]
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Assemble the tested image manifests
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DIRTY_TAG: ${{ needs.verify.outputs.dirty_tag }}
+          RUNTIME_AMD64: ${{ needs.verify.outputs.runtime_digest }}
+          RUNTIME_ARM64: ${{ needs.build-arm64.outputs.runtime_digest }}
+          WEB_AMD64: ${{ needs.verify.outputs.web_digest }}
+          WEB_ARM64: ${{ needs.build-arm64.outputs.web_digest }}
+        run: |
+          docker buildx imagetools create --tag "${REGISTRY}/${IMAGE_NAME}:${DIRTY_TAG}" \
+            --annotation "index:org.opencontainers.image.version=${DIRTY_TAG}" \
+            --annotation "index:org.opencontainers.image.revision=${HEAD_SHA}" \
+            "${REGISTRY}/${IMAGE_NAME}@${RUNTIME_AMD64}" "${REGISTRY}/${IMAGE_NAME}@${RUNTIME_ARM64}"
+          docker buildx imagetools create --tag "${REGISTRY}/${IMAGE_NAME}-web:${DIRTY_TAG}" \
+            --annotation "index:org.opencontainers.image.version=${DIRTY_TAG}" \
+            --annotation "index:org.opencontainers.image.revision=${HEAD_SHA}" \
+            "${REGISTRY}/${IMAGE_NAME}-web@${WEB_AMD64}" "${REGISTRY}/${IMAGE_NAME}-web@${WEB_ARM64}"
   report:
     name: Report all PR stages
-    needs: verify
+    needs: [verify, build-arm64, publish-dirty]
     if: always()
     runs-on: ubuntu-24.04
     permissions:
@@ -153,6 +288,7 @@ jobs:
           SIGBOT_PR_NUMBER: ${{ github.event.pull_request.number }}
           SIGBOT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SIGBOT_COMMENT_PHASE: completed
+          SIGBOT_ARTIFACT_VERSION: ${{ needs.verify.outputs.dirty_tag }}
           SIGBOT_RESULTS: ${{ toJSON(needs) }}
           SIGBOT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node .github/scripts/upsert-pr-status-comment.mjs

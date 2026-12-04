@@ -92,11 +92,11 @@ Create the name of the service account to use
 
 {{/* Only API adapters validate direct contexts signed by Authguard. */}}
 {{- define "sigbot.authguardEnvironment" -}}
-{{- if .Values.authguard.enabled }}
+{{- if (index .Values "authguard-middleware").authguard.authz.enabled }}
 - name: AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY
   valueFrom:
     secretKeyRef:
-      name: {{ .Values.authguard.secrets.kubernetes.existingSecret }}
+      name: {{ (index .Values "authguard-middleware").secrets.kubernetes.existingSecret }}
       key: AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY
 {{- end }}
 {{- end -}}

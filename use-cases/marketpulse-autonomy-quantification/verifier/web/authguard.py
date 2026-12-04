@@ -49,7 +49,7 @@ class AuthguardBrowser:
         page.get_by_test_id("login-password").fill(credentials["password"])
         with page.expect_response(
             lambda r: r.request.method == "POST"
-            and r.url.split("?", 1)[0].endswith("/auth/standalone/login")
+            and r.url.split("?", 1)[0].endswith("/auth/password/verify")
         ) as signed_in:
             page.get_by_test_id("login-password-submit").click()
         if not signed_in.value.ok:

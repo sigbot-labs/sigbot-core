@@ -64,12 +64,9 @@ class PrometheusConfiguration:
         configuration = deployer.resource(
             "configmap", deployer.service_name("prometheus")
         )
-        assert configuration["metadata"]["annotations"][
-            "meta.helm.sh/release-name"
-        ] == next(
-            item["release"]
-            for item in context.config["deployment"]["components"]
-            if item["directory"] == "sigbot"
+        assert (
+            configuration["metadata"]["annotations"]["meta.helm.sh/release-name"]
+            == "sigbot"
         )
         configuration["data"]["prometheus.yml"] = path.read_text()
         deployer.apply(configuration)

@@ -1,7 +1,7 @@
 use super::*;
 use a2a::{A2AError, StreamResponse};
 use a2a_server::ExecutorContext;
-use authguard_adapter_rust::{sign_access_context, AccessContext, AccessContextInput, HeaderAccessContextResolver};
+use authguard_sdk_rust::sdk::{sign_access_context, AccessContext, AccessContextInput, HeaderAccessContextResolver};
 use futures::stream::BoxStream;
 use serde_json::Value;
 use sigbot_core::config::authguard::AuthguardProperties;

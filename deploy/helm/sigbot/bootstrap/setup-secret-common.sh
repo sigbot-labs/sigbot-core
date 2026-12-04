@@ -76,7 +76,7 @@ validate_secrets() {
   done
   [[ -z "$SIGBOT_WORKER_SECRET_FILE" ]] || validate_env_file "$SIGBOT_WORKER_SECRET_FILE"
   if [[ "$SIGBOT_EXTERNAL_AUTHGUARD" == false ]]; then
-    [[ -n "$SIGBOT_AUTHGUARD_SECRET_FILE" ]] || die "bundled Authguard requires --authguard-secret-file; use --external-authguard only with authguard.enabled=false"
+    [[ -n "$SIGBOT_AUTHGUARD_SECRET_FILE" ]] || die "bundled Authguard requires --authguard-secret-file; use --external-authguard only with authguard-middleware.enabled=false"
     [[ "${SIGBOT_AUTHGUARD_NAMESPACE:-$SIGBOT_NAMESPACE}" == "$SIGBOT_NAMESPACE" ]] || die "bundled Authguard uses the platform release namespace"
   fi
   if [[ -n "$SIGBOT_AUTHGUARD_SECRET_FILE" ]]; then
