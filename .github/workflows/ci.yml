@@ -1,0 +1,294 @@
+name: Pull Request
+run-name: "PR #${{ github.event.pull_request.number }} @ ${{ github.event.pull_request.head.sha }}"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+concurrency:
+  group: sigbot-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+  IN_CN_GFW: "false"
+  IMAGE_SOURCE: global
+  REGISTRY: ghcr.io/sigbot-labs
+  IMAGE_NAME: sigbot-core
+jobs:
+  verify:
+    name: Build and test all modules
+    runs-on: ${{ vars.SIGBOT_CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      dirty_tag: ${{ steps.source.outputs.dirty_tag }}
+      dirty_chart_version: ${{ steps.source.outputs.dirty_chart_version }}
+      runtime_digest: ${{ steps.push.outputs.runtime_digest }}
+      web_digest: ${{ steps.push.outputs.web_digest }}
+    env:
+      # Native PyO3 tests use Ubuntu's Python 3.12 ABI.
+      PYTHON: /usr/bin/python3.12
+      PYO3_PYTHON: /usr/bin/python3.12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Install build and E2E dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config cmake protobuf-compiler libprotobuf-dev libssl-dev libcurl4-openssl-dev python3-dev python3-venv python3-yaml podman
+          "$PYTHON" -m pip install --user --break-system-packages -r src/component/strategy/runner/requirements.txt
+          docker compose version
+      - name: Name the PR test artifacts
+        id: source
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 .github/scripts/release-source.py
+      - name: Set coordinated test versions
+        run: |
+          echo 'VERSION=${{ steps.source.outputs.dirty_tag }}' >> "$GITHUB_ENV"
+      - name: Build every module
+        id: build
+        run: |
+          cargo fetch --locked
+          export CARGO_NET_OFFLINE=true
+          make build
+          echo 'CARGO_NET_OFFLINE=true' >> "$GITHUB_ENV"
+      - name: Check format and lint
+        id: quality
+        run: make fmt lint
+      - name: Install Chromium
+        run: cd web && npx playwright install --with-deps chromium
+      - name: Run Rust and Python module unit tests
+        id: test
+        run: make test-rust test-python
+      - name: Prepare coordinated product and integration-test binaries
+        id: e2e-build
+        run: |
+          make build-rust CARGO_ARGS=--all-targets
+          make build-image
+          make case-images
+      - name: Run the Marketpulse Docker E2E matrix
+        id: e2e-docker
+        run: make e2e-docker E2E_ARGS='--reuse-build'
+      - name: Run product browsers against the real Docker Gateway
+        id: web
+        if: ${{ !cancelled() && steps.e2e-docker.outcome == 'success' }}
+        run: |
+          mapfile -t gateway < <("$PYTHON" -c 'import yaml; c=yaml.safe_load(open("use-cases/marketpulse-autonomy-quantification/deploy/sigbot/config/config.yaml"))["deployment"]["authguard"]; print(c["domain"]); print("https://{}:{}".format(c["domain"], c["gateway_port"]))')
+          SIGBOT_WEB_TEST_HOST="${gateway[0]}" SIGBOT_WEB_URL="${gateway[1]}" SIGBOT_WEB_TEST_INSECURE_TLS=true make test-web
+      - name: Release Docker resources before Kubernetes
+        id: docker-cleanup
+        if: ${{ always() && steps.e2e-build.outcome == 'success' }}
+        run: "$PYTHON use-cases/marketpulse-autonomy-quantification/runner.py --deployer docker --reuse-environment --reuse-build --cleanup"
+      - name: Prepare Kubernetes
+        id: k3s
+        if: ${{ !cancelled() && steps.e2e-build.outcome == 'success' && steps.docker-cleanup.outcome == 'success' }}
+        run: |
+          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644 --disable=traefik --disable=gateway-api-crd
+          kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml wait --for=condition=Ready node --all --timeout=180s
+          echo 'KUBECONFIG=/etc/rancher/k3s/k3s.yaml' >> "$GITHUB_ENV"
+      - name: Run the Marketpulse Kubernetes E2E matrix
+        id: e2e-kubernetes
+        if: ${{ !cancelled() && steps.k3s.outcome == 'success' }}
+        run: make e2e-k8s E2E_ARGS='--reuse-build --cleanup-after-run'
+      - name: Clean up case-owned resources
+        if: ${{ always() && steps.e2e-build.outcome == 'success' }}
+        env:
+          K3S_RESULT: ${{ steps.k3s.outcome }}
+        run: |
+          case_root=use-cases/marketpulse-autonomy-quantification
+          case_python="$case_root/.venv/bin/python"
+          if [[ -x "$case_python" && -f "$case_root/.runtime/fixture.env" ]]; then
+            cleanup_status=0
+            if [[ "$K3S_RESULT" == success ]]; then
+              "$case_python" "$case_root/runner.py" --deployer kubernetes --reuse-environment --reuse-build --cleanup-workers || cleanup_status=1
+              "$case_python" "$case_root/runner.py" --deployer kubernetes --reuse-environment --reuse-build --cleanup || cleanup_status=1
+            fi
+            "$case_python" "$case_root/runner.py" --deployer docker --reuse-environment --reuse-build --cleanup || cleanup_status=1
+            exit "$cleanup_status"
+          fi
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push the tested amd64 images
+        id: push
+        run: |
+          for kind in runtime web; do
+            name="$IMAGE_NAME"; if [[ "$kind" == web ]]; then name="${name}-web"; fi
+            reference="${REGISTRY}/${name}:${VERSION}"
+            docker push "$reference"
+            digest=$(docker inspect "$reference" --format '{{json .RepoDigests}}' | \
+              jq -er --arg prefix "${REGISTRY}/${name}@" '.[] | select(startswith($prefix)) | split("@")[1]')
+            echo "${kind}_digest=${digest}" >> "$GITHUB_OUTPUT"
+          done
+      - name: Package the dirty chart
+        env:
+          CHART_VERSION: ${{ steps.source.outputs.dirty_chart_version }}
+        run: |
+          python3 build/helm.py --chart deploy/helm/sigbot --destination dist \
+            --version "$CHART_VERSION" --app-version "$VERSION"
+          helm show chart "dist/${IMAGE_NAME}-charts-${CHART_VERSION}.tgz"
+      - name: Push the tested Helm archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHART_VERSION: ${{ steps.source.outputs.dirty_chart_version }}
+        run: |
+          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm push "dist/${IMAGE_NAME}-charts-${CHART_VERSION}.tgz" "oci://${REGISTRY}"
+      - name: Upload test and E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-test-evidence
+          path: |
+            web/test-results/
+            web/playwright-report/
+            use-cases/marketpulse-autonomy-quantification/reports/**/summary.md
+            use-cases/marketpulse-autonomy-quantification/reports/**/results.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/round-*.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/*.log
+            use-cases/marketpulse-autonomy-quantification/reports/**/*.png
+            use-cases/marketpulse-autonomy-quantification/reports/**/ui-screenshots.html
+            use-cases/marketpulse-autonomy-quantification/reports/**/frontend-images.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/authguard-release.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/sigbot-image.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/gateway-requests.json
+            use-cases/marketpulse-autonomy-quantification/reports/**/federation.json
+            dist/*.tgz
+          if-no-files-found: ignore
+  build-arm64:
+    name: Build arm64 images
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      runtime_digest: ${{ steps.runtime.outputs.digest }}
+      web_digest: ${{ steps.web.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Identify PR artifacts
+        id: source
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/release-source.py
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push arm64 runtime digest
+        id: runtime
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/arm64
+          build-args: |
+            RUST_BUILDER_IMAGE=docker.io/library/rust:1.99.1-slim
+            BUILD_COMMIT_ID=${{ github.event.pull_request.head.sha }}
+            BUILD_TAG=${{ steps.source.outputs.dirty_tag }}
+            PROJECT_REPO=${{ github.server_url }}/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          cache-from: type=gha,scope=sigbot-runtime-arm64
+          cache-to: type=gha,mode=max,scope=sigbot-runtime-arm64,ignore-error=true
+      - name: Build and push arm64 web digest
+        id: web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/deploy/Dockerfile
+          platforms: linux/arm64
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-web,push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          cache-from: type=gha,scope=sigbot-web-arm64
+          cache-to: type=gha,mode=max,scope=sigbot-web-arm64,ignore-error=true
+  publish-dirty:
+    name: Publish both multi-architecture dirty indexes
+    needs: [verify, build-arm64]
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Assemble the tested image manifests
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DIRTY_TAG: ${{ needs.verify.outputs.dirty_tag }}
+          RUNTIME_AMD64: ${{ needs.verify.outputs.runtime_digest }}
+          RUNTIME_ARM64: ${{ needs.build-arm64.outputs.runtime_digest }}
+          WEB_AMD64: ${{ needs.verify.outputs.web_digest }}
+          WEB_ARM64: ${{ needs.build-arm64.outputs.web_digest }}
+        run: |
+          docker buildx imagetools create --tag "${REGISTRY}/${IMAGE_NAME}:${DIRTY_TAG}" \
+            --annotation "index:org.opencontainers.image.version=${DIRTY_TAG}" \
+            --annotation "index:org.opencontainers.image.revision=${HEAD_SHA}" \
+            "${REGISTRY}/${IMAGE_NAME}@${RUNTIME_AMD64}" "${REGISTRY}/${IMAGE_NAME}@${RUNTIME_ARM64}"
+          docker buildx imagetools create --tag "${REGISTRY}/${IMAGE_NAME}-web:${DIRTY_TAG}" \
+            --annotation "index:org.opencontainers.image.version=${DIRTY_TAG}" \
+            --annotation "index:org.opencontainers.image.revision=${HEAD_SHA}" \
+            "${REGISTRY}/${IMAGE_NAME}-web@${WEB_AMD64}" "${REGISTRY}/${IMAGE_NAME}-web@${WEB_ARM64}"
+  report:
+    name: Report all PR stages
+    needs: [verify, build-arm64, publish-dirty]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Update the persistent PR comment
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGBOT_PR_NUMBER: ${{ github.event.pull_request.number }}
+          SIGBOT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SIGBOT_COMMENT_PHASE: completed
+          SIGBOT_ARTIFACT_VERSION: ${{ needs.verify.outputs.dirty_tag }}
+          SIGBOT_RESULTS: ${{ toJSON(needs) }}
+          SIGBOT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .github/scripts/upsert-pr-status-comment.mjs

@@ -1,0 +1,32 @@
+{
+  "docker": [
+    "infrastructure",
+    "controller-discovery",
+    "workflow-configuration",
+    "workflow-start",
+    "market-data",
+    "decision",
+    "execution-settlement",
+    "delivery-audit",
+    "otel-metrics",
+    "otel-tracing",
+    "otel-logs",
+    "recovery-replay",
+    "web"
+  ],
+  "kubernetes": [
+    "infrastructure",
+    "controller-discovery",
+    "workflow-configuration",
+    "workflow-start",
+    "market-data",
+    "decision",
+    "execution-settlement",
+    "delivery-audit",
+    "otel-metrics",
+    "otel-tracing",
+    "otel-logs",
+    "recovery-replay",
+    "web"
+  ]
+}

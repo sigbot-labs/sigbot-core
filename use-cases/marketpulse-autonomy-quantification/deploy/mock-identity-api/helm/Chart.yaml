@@ -1,0 +1,4 @@
+apiVersion: v2
+name: mock-identity-api
+version: 1.0.0
+type: application

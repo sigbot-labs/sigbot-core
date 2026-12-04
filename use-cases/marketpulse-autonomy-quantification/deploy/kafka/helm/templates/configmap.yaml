@@ -1,0 +1,7 @@
+{{- if .Values.configuration }}
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: {{ .Release.Name }}}
+data:
+  {{- toYaml .Values.configuration | nindent 2 }}
+{{- end }}

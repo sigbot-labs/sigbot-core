@@ -1,0 +1,65 @@
+apiVersion: v2
+name: sigbot-core-charts
+description: A Helm chart for SigBot - An Open Source Multi-Strategy, AI-driven Fast
+  Trading Bot
+type: application
+version: 1.0.0
+appVersion: 1.0.0
+keywords:
+- trading
+- bot
+- ai
+- cryptocurrency
+maintainers:
+- name: SigBot Team
+  email: jameswong1376@gmail.com
+dependencies:
+- name: authguard-charts
+  alias: authguard-middleware
+  version: 2.3.5
+  repository: oci://ghcr.io/wl4g
+  condition: authguard-middleware.enabled
+- name: postgresql
+  alias: postgres
+  version: 18.8.13
+  repository: oci://registry-1.docker.io/bitnamicharts
+  condition: middleware.postgres.enabled
+- name: redis-cluster
+  version: 8.8.2
+  repository: oci://registry-1.docker.io/bitnamicharts
+  condition: middleware.redis.enabled
+  alias: redis
+- name: emqx
+  version: 5.8.9
+  repository: https://repos.emqx.io/charts
+  condition: middleware.emqx.enabled
+- name: minio
+  version: 5.4.0
+  repository: https://charts.min.io
+  condition: middleware.minio.enabled
+- name: prometheus
+  version: 29.47.2
+  repository: https://prometheus-community.github.io/helm-charts
+  condition: middleware.prometheus.enabled
+- name: grafana
+  version: 14.4.1
+  repository: https://grafana-community.github.io/helm-charts
+  condition: grafana.enabled
+- name: jaeger
+  version: 3.4.1
+  repository: https://jaegertracing.github.io/helm-charts
+  condition: middleware.jaeger.enabled
+- name: postgresql
+  alias: pgvector
+  version: 18.8.13
+  repository: oci://registry-1.docker.io/bitnamicharts
+  condition: pgvector.enabled
+- name: timescaledb-single
+  alias: timescaledb
+  version: 0.33.1
+  repository: https://charts.timescale.com
+  condition: timescaledb.enabled
+- name: etcd
+  version: 12.0.18
+  repository: oci://registry-1.docker.io/bitnamicharts
+  condition: middleware.etcd.enabled

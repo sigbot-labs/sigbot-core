@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: {{ .Release.Name }}}}
+  template:
+    metadata:
+      labels: {app: {{ .Release.Name }}, app.kubernetes.io/instance: {{ .Release.Name }}}
+      annotations:
+        checksum/config: {{ toJson .Values | sha256sum }}
+        checksum/tls: {{ toJson (lookup "v1" "Secret" .Release.Namespace .Values.tlsSecret) | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532}
+      volumes:
+        - name: tls
+          secret: {secretName: {{ .Values.tlsSecret }}, defaultMode: 0440}
+      containers:
+        {{- range $name, $port := dict "market" 8080 "policy" 8444 }}
+        - name: {{ $name }}
+          image: {{ required "select the external market fixture image" $.Values.image | quote }}
+          imagePullPolicy: {{ $.Values.imagePullPolicy }}
+          command: [uvicorn, mock_market_api.main:app, --host, 0.0.0.0, --port, {{ $port | quote }}]
+          {{- if eq $name "policy" }}
+          args: [--ssl-keyfile, /tls/tls.key, --ssl-certfile, /tls/tls.crt]
+          volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+          {{- end }}
+          ports: [{name: {{ $name }}, containerPort: {{ $port }}}]
+          resources: {{ toYaml $.Values.resources | nindent 12 }}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          readinessProbe: {tcpSocket: {port: {{ $name }}}, initialDelaySeconds: 2}
+          livenessProbe: {tcpSocket: {port: {{ $name }}}, initialDelaySeconds: 10}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ .Release.Name }}}
+spec:
+  selector: {app: {{ .Release.Name }}}
+  ports:
+    - {name: market, port: 8080, targetPort: market}
+    - {name: policy, port: 8444, targetPort: policy}

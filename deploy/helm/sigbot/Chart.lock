@@ -1,0 +1,36 @@
+dependencies:
+- name: authguard-charts
+  repository: oci://ghcr.io/wl4g
+  version: 2.3.5
+- name: postgresql
+  repository: oci://registry-1.docker.io/bitnamicharts
+  version: 18.8.13
+- name: redis-cluster
+  repository: oci://registry-1.docker.io/bitnamicharts
+  version: 8.8.2
+- name: emqx
+  repository: https://repos.emqx.io/charts
+  version: 5.8.9
+- name: minio
+  repository: https://charts.min.io
+  version: 5.4.0
+- name: prometheus
+  repository: https://prometheus-community.github.io/helm-charts
+  version: 29.47.2
+- name: grafana
+  repository: https://grafana-community.github.io/helm-charts
+  version: 14.4.1
+- name: jaeger
+  repository: https://jaegertracing.github.io/helm-charts
+  version: 3.4.1
+- name: postgresql
+  repository: oci://registry-1.docker.io/bitnamicharts
+  version: 18.8.13
+- name: timescaledb-single
+  repository: https://charts.timescale.com
+  version: 0.33.1
+- name: etcd
+  repository: oci://registry-1.docker.io/bitnamicharts
+  version: 12.0.18
+digest: sha256:6be9dbc47f4f4b6381b3f14214e1ad786b807411cc68ec57b9094b3abc04eede
+generated: "2026-12-04T20:45:00.833778+08:00"

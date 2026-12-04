@@ -1,0 +1,5 @@
+apiVersion: v2
+name: mock-market-api
+description: Explicit external market and policy API fixtures
+type: application
+version: 1.0.0

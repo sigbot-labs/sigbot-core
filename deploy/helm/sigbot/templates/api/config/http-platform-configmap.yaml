@@ -1,0 +1,12 @@
+{{- if or .Values.sigbot.api.enabled .Values.sigbot.api.protocols.a2a.enabled .Values.sigbot.controller.enabled .Values.pgvector.enabled .Values.timescaledb.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sigbot.fullname" . }}-config
+  labels:
+    {{- include "sigbot.labels" . | nindent 4 }}
+    sigbot.io/layer: platform
+data:
+  sigbot.yaml: |
+{{ index .Values.sigbot "sigbot-config" | indent 4 }}
+{{- end }}

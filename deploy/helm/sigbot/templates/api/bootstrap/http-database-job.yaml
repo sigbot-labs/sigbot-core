@@ -1,0 +1,47 @@
+{{- range $name, $database := dict "pgvector" .Values.pgvector "timescaledb" .Values.timescaledb }}
+{{- if $database.enabled }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sigbot.fullname" $ }}-{{ $name }}-initialize
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "10"
+    helm.sh/hook-delete-policy: before-hook-creation
+  labels:
+    {{- include "sigbot.labels" $ | nindent 4 }}
+    sigbot.io/component: database-initialization
+spec:
+  backoffLimit: 8
+  template:
+    metadata:
+      labels:
+        {{- include "sigbot.selectorLabels" $ | nindent 8 }}
+        sigbot.io/component: database-initialization
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+      - name: initialize
+        image: {{ include "sigbot.image" (dict "root" $ "image" $.Values.sigbot.image) | quote }}
+        command: ["/usr/local/bin/sigbot", "migrate", "--config", "/app/config/sigbot.yaml", "--extension", {{ ternary "vector" "timescaledb" (eq $name "pgvector") | quote }}]
+        env:
+        - {name: SIGBOT__STORAGE__PROVIDER, value: Postgres}
+        - {name: SIGBOT__STORAGE__POSTGRES__HOST, value: {{ $database.fullnameOverride | quote }}}
+        - {name: SIGBOT__STORAGE__POSTGRES__DATABASE, value: {{ ternary "sigbot" "postgres" (eq $name "pgvector") | quote }}}
+        - {name: SIGBOT__STORAGE__POSTGRES__USERNAME, value: {{ ternary $.Values.pgvector.auth.username "postgres" (eq $name "pgvector") | quote }}}
+        - {name: SIGBOT__STORAGE__POSTGRES__SCHEMA, value: public}
+        - {name: SIGBOT__STORAGE__POSTGRES__USE_SSL, value: {{ ternary "true" "false" (eq $name "timescaledb") | quote }}}
+        - name: SIGBOT__STORAGE__POSTGRES__PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ $.Values.secrets.existingSecret }}
+              key: {{ ternary "PGVECTOR_PASSWORD" "TIMESCALEDB_PASSWORD" (eq $name "pgvector") }}
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 500m, memory: 256Mi}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+{{- end }}
+{{- end }}

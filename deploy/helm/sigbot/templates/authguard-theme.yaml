@@ -1,0 +1,14 @@
+{{- if and (index .Values "authguard-middleware").enabled (index .Values "authguard-middleware").theme.files }}
+{{- $files := .Files.Glob (index .Values "authguard-middleware").theme.files }}
+{{- if eq (len $files) 0 }}{{ fail "authguard-middleware.theme.files matched no chart files" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ tpl (required "global.authguard.themeConfigMap is required" .Values.global.authguard.themeConfigMap) . }}
+  labels:
+    {{- include "sigbot.labels" . | nindent 4 }}
+    app.kubernetes.io/component: authguard-login-theme
+immutable: true
+data:
+{{ $files.AsConfig | indent 2 }}
+{{- end }}
