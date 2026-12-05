@@ -286,10 +286,10 @@ class E2EImagesDefinitions:
                 "jaegertracing_all-in-one:1.64.0",
             ),
             "KAFKA_IMAGE": ("docker.io/apache/kafka:4.1.1", "apache_kafka:4.1.1"),
-            "AUTHGUARD_IMAGE": ("ghcr.io/wl4g/authguard:2.3.5", "authguard:2.3.5"),
+            "AUTHGUARD_IMAGE": ("ghcr.io/wl4g/authguard:2.3.7", "authguard:2.3.7"),
             "AUTHGUARD_WEB_IMAGE": (
-                "ghcr.io/wl4g/authguard-web:2.3.5",
-                "authguard-web:2.3.5",
+                "ghcr.io/wl4g/authguard-web:2.3.7",
+                "authguard-web:2.3.7",
             ),
             "ENVOY_GATEWAY_IMAGE": (
                 "docker.io/envoyproxy/gateway:v1.9.0",

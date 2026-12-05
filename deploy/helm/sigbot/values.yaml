@@ -201,7 +201,7 @@ authguard-middleware:
       enabled: true
       image:
         repository: ghcr.io/wl4g/authguard
-        tag: 2.3.5
+        tag: 2.3.7
         pullPolicy: IfNotPresent
     authz:
       enabled: true
@@ -210,13 +210,13 @@ authguard-middleware:
           app.kubernetes.io/name: envoy
       image:
         repository: ghcr.io/wl4g/authguard
-        tag: 2.3.5
+        tag: 2.3.7
         pullPolicy: IfNotPresent
     web:
       enabled: true
       image:
         repository: ghcr.io/wl4g/authguard-web
-        tag: 2.3.5
+        tag: 2.3.7
         pullPolicy: IfNotPresent
   envoy_gateway:
     global:

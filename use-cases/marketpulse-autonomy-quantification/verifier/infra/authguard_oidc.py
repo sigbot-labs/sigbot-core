@@ -192,7 +192,7 @@ class AuthguardOidc:
                 json.dump(state, stream)
         state = json.loads(state_file.read_text())
         cls.wait_authn(context, ca_file)
-        from sdk import AuthguardAuthnClient
+        from sdk.authn import AuthguardAuthnClient
 
         host = urlsplit(context.endpoint("gateway")).hostname
         resolver = socket.getaddrinfo
@@ -220,7 +220,7 @@ class AuthguardOidc:
                 state["key_file"],
             )
             if key not in cls.clients:
-                cls.clients[key] = AuthguardAuthnClient.from_env()
+                cls.clients[key] = AuthguardAuthnClient.for_workload_identity()
             token = cls.clients[key].get_access_token()
             assert cls.clients[key].get_access_token() == token
         return {"principal_id": state["principal_id"], "access_token": token}

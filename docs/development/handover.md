@@ -7,6 +7,22 @@
 <a id="acceptance"></a>
 
 
+## 2026-12-05：Authguard 2.3.7 与协议 SDK 工厂
+
+Chart 和官方 AuthN/AuthZ/Web 镜像固定为 2.3.7，Rust/Python SDK 固定到对应发布提交 `8cbce778d9a09c584bc3ff842340758f000eaddf`。Chart OCI digest 为 `sha256:4cc812ef105f7f5220b55f53dd9668996c5390fce457325ded5a00a8d2a27da9`，归档 SHA-256 为 `d47682652c94dd1d5ad63edd880a9fbce758c43fb0f74d5ed009a99574b25895`；Chart.lock 由原生 Helm 更新生成。
+
+Rust 适配迁到官方 `sdk::authz` 协议包，通过 `AuthguardAuthzClient` 创建 HTTP filter，保留显式的 SignedHeader/Grpc resolver 选择和请求身份传递，并拒绝同时出现 direct context 与 scope token 的请求。Python 工作负载使用官方 `AuthguardAuthnClient.for_workload_identity()`；依赖清单变化时强制重装，确保上游包版本号不变的 VCS revision 更新实际生效。所有依赖仍指向公开上游的固定提交。
+
+独立 IAM release、默认关闭的 `authguard-middleware`、同源 HTTPS Gateway、Module Federation 和 Web 专属主题边界保持。本轮按本地独立验收要求使用 `sigbot.e2e.test`、生成的 CA/身份与 Secret；业务 GHCR 归属仍为 `sigbot-labs/{sigbot-core,sigbot-core-web,sigbot-core-charts}`，沿用已测 CI 产物晋升与本 PR dirty 清理流程。
+
+原生 Rust 全目标构建与工作区测试通过：**222 PASS、63 ignored**，ignored 不计为通过。鉴权回归 **5/5**、Rust/Web 格式、Clippy correctness、TypeScript，以及 **22 项 CI/Chart 回归**通过；技能校验覆盖固定依赖、lock/tgz、默认关闭/启用渲染和主题仅挂载 Web。
+
+[Docker 完整验收](../../use-cases/marketpulse-autonomy-quantification/reports/20261205044702/summary.md) **13/13 PASS、37 张真实截图**，产品浏览器另 **8/8 PASS**。该报告曾沿用旧版 OCI digest 常量，实际镜像标签与归档 SHA-256 均为 2.3.7；修正记录器后，[Web 专项复验](../../use-cases/marketpulse-autonomy-quantification/reports/20261205050018/summary.md) **1/1 PASS**，记录的 OCI digest 已与 GHCR 再次核验一致。旧报告保留。
+
+[Kubernetes 最终完整验收](../../use-cases/marketpulse-autonomy-quantification/reports/20261205081622/summary.md) **13/13 PASS、37 张真实截图**，使用仓库原始 Helm 资源配置与完整默认矩阵。真实 PKCE、工作负载身份、管理界面联邦集成、遥测、Redis 改址、补偿及两轮冻结历史重放均通过。两套完整矩阵共保留 **74 张截图**；本轮工作负载已清理，新增 3 GiB 临时 swap 已回收，原有 2 GiB 保留，默认 Colima 节点 Ready。
+
+[首轮 I/O 失败](../../use-cases/marketpulse-autonomy-quantification/reports/20261205050121/summary.md)、[共享 VM 资源中断](../../use-cases/marketpulse-autonomy-quantification/reports/20261205065758/summary.md)和[保护策略过早中断](../../use-cases/marketpulse-autonomy-quantification/reports/20261205074606/summary.md)的原始记录保留。最终验收在其他本地验收退出、资源稳定后重新冷部署完成。远端 CI、合并及发布状态以新 PR 的检查、持久评论和 Release 结果为准。
+
 ## 2026-12-05：Authguard 2.3.5、独立 IAM 与测试产物晋升
 
 Authguard Chart、官方 AuthN/AuthZ/Web 镜像固定为 2.3.5；Rust/Python 官方 SDK 固定提交 `322bae21b0d9f3842e3c95ed1fe4d488cd3514e0`。Chart OCI digest 为 `sha256:bda54ce70af4810228a84558416fb3c63a74f5782116d15378978a228adb93a0`，归档 SHA-256 为 `f5c2d483e03fde537ba2ed58e631a237ddc7877fb5507016faa149ddde8ab8fb`，Chart.lock 由原生 Helm 更新生成。

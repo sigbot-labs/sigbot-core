@@ -4,26 +4,19 @@ use crate::config::authguard::AuthguardProviderKind;
 use crate::context::identity::RequestIdentity;
 use anyhow::ensure;
 use anyhow::Result;
-use authguard_sdk_rust::sdk::AccessRequest;
-use authguard_sdk_rust::sdk::GrpcAccessContextResolver;
-use authguard_sdk_rust::sdk::HeaderAccessContextResolver;
-use authguard_sdk_rust::sdk::IAccessContextResolver;
-use authguard_sdk_rust::sdk::{ACCESS_CONTEXT_HEADER, SCOPE_TOKEN_HEADER};
+use authguard_sdk_rust::sdk::authz::AuthguardAuthzClient;
+use authguard_sdk_rust::sdk::authz::GrpcAccessContextResolver;
+use authguard_sdk_rust::sdk::authz::HeaderAccessContextResolver;
+use authguard_sdk_rust::sdk::authz::HttpHeaderAccessFilter;
+use authguard_sdk_rust::sdk::authz::IAccessContextResolver;
+use authguard_sdk_rust::sdk::authz::{ACCESS_CONTEXT_HEADER, SCOPE_TOKEN_HEADER};
 use axum::http::HeaderMap;
 use axum::http::Method;
 use std::sync::Arc;
 
 pub struct AuthguardProvider {
-    resolver: Option<Arc<dyn IAccessContextResolver>>,
+    filter: Option<HttpHeaderAccessFilter>,
     config: AuthguardProperties,
-}
-
-struct RequestHeaders<'a>(&'a HeaderMap);
-
-impl AccessRequest for RequestHeaders<'_> {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.0.get(name).and_then(|value| value.to_str().ok())
-    }
 }
 
 impl AuthguardProvider {
@@ -38,17 +31,17 @@ impl AuthguardProvider {
     pub fn with_resolver(config: AuthguardProperties, resolver: Arc<dyn IAccessContextResolver>) -> Self {
         Self {
             config,
-            resolver: Some(resolver),
+            filter: Some(AuthguardAuthzClient::new(vec![resolver]).for_http_filter()),
         }
     }
 
     /// Workers have no HTTP authentication surface and need not receive gateway signing keys.
     /// An API host explicitly checks this before binding its listener.
     pub fn deny_all(config: AuthguardProperties) -> Self {
-        Self { config, resolver: None }
+        Self { config, filter: None }
     }
     pub fn is_configured(&self) -> bool {
-        self.resolver.is_some()
+        self.filter.is_some()
     }
 
     /// Protocol SDKs expose Bearer credentials separately from the HTTP headers.
@@ -68,12 +61,15 @@ impl AuthguardProvider {
     }
 
     pub async fn authenticate(&self, headers: &HeaderMap, method: &Method, path: &str) -> Result<RequestIdentity> {
-        let access = self
-            .resolver
+        let scope = self
+            .filter
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Authguard provider unavailable"))?
-            .resolve(&RequestHeaders(headers))
-            .await?
+            .enter_headers(headers)
+            .await?;
+        let access = scope
+            .request_access()
+            .cloned()
             .ok_or_else(|| anyhow::anyhow!("missing trusted Authguard context"))?;
         let identity = RequestIdentity::new(access)?;
         let action = if *method == Method::GET || *method == Method::HEAD {

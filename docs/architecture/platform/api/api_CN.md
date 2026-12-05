@@ -153,7 +153,8 @@ HTTP、A2A 共用同一 Handler 与授权规则；mcpfather 生成的外部 MCP 
 ### 已验证的请求上下文
 
 Sigbot 只接受官方 SDK 验证且有时效的身份。适配固定到 `authguard-sdk-rust`
-提交 `322bae21b0d9f3842e3c95ed1fe4d488cd3514e0`；`HeaderAccessContextResolver`
+提交 `8cbce778d9a09c584bc3ff842340758f000eaddf`；通过 `AuthguardAuthzClient` 为选定的
+Resolver 创建 action-bound HTTP filter，拒绝冲突的凭据 Header。`HeaderAccessContextResolver`
 验证 HMAC 和有效期，`GrpcAccessContextResolver` 解析不透明 Scope Token。每次请求的
 `RequestIdentity` 放在 Axum Extensions 并显式传给 Handler，不调用 SDK 的 thread-local API。
 

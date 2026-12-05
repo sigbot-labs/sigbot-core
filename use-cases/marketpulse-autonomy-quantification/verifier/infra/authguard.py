@@ -440,14 +440,14 @@ class AuthguardDeployment:
             "authguard-release.json",
             json.dumps(
                 {
-                    "chart_version": "2.3.5",
+                    "chart_version": "2.3.7",
                     "chart_archive_sha256": hashlib.sha256(
                         (
                             context.root.parents[1]
-                            / "deploy/helm/sigbot/charts/authguard-charts-2.3.5.tgz"
+                            / "deploy/helm/sigbot/charts/authguard-charts-2.3.7.tgz"
                         ).read_bytes()
                     ).hexdigest(),
-                    "chart_oci_digest": "sha256:bda54ce70af4810228a84558416fb3c63a74f5782116d15378978a228adb93a0",
+                    "chart_oci_digest": "sha256:4cc812ef105f7f5220b55f53dd9668996c5390fce457325ded5a00a8d2a27da9",
                     "runtime_image": os.environ["AUTHGUARD_IMAGE"],
                     "web_image": os.environ["AUTHGUARD_WEB_IMAGE"],
                     "web_source_revision": os.environ.get(

@@ -190,7 +190,7 @@ class WorkflowTests(unittest.TestCase):
         images = self.catalog("global", overrides={}).environment()
         self.assertEqual(images["SIGBOT_IMAGE"], "ghcr.io/sigbot-labs/sigbot-core:1.0.0")
         self.assertEqual(images["SIGBOT_WEB_IMAGE"], "ghcr.io/sigbot-labs/sigbot-core-web:1.0.0")
-        self.assertEqual(images["AUTHGUARD_IMAGE"], "ghcr.io/wl4g/authguard:2.3.5")
+        self.assertEqual(images["AUTHGUARD_IMAGE"], "ghcr.io/wl4g/authguard:2.3.7")
 
     def test_runtime_image_catalog_and_dockerfile_share_the_supported_abi_baseline(
         self,

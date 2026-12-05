@@ -115,7 +115,7 @@ cargo test -p sigbot-core --test authenticated_workflow_api -- --ignored
 
 The second command requires a dedicated migrated `MARKETPULSE_DATABASE_URL`. Tests cover concurrent identity isolation, signatures/expiry, action/path/tenant mismatch, deny precedence, scoped SQLite/PostgreSQL access and transactional repeated-start behavior over real TCP using the official signing SDK. They do not replace Hosted Login browser or actual worker acceptance.
 
-The default matrix deploys the vendored Authguard chart and runs `web` with a generated test domain, CA, users and scoped grants. It uses actual AuthN/AuthZ/Web and Envoy, including the account menu's IAM Console routes and application theme. It needs neither a sibling Authguard checkout nor a saved browser session. Authguard 2.3.5 supplies its official ESM Module Federation remote at the shared Gateway origin.
+The default matrix deploys the vendored Authguard chart and runs `web` with a generated test domain, CA, users and scoped grants. It uses actual AuthN/AuthZ/Web and Envoy, including the account menu's IAM Console routes and application theme. It needs neither a sibling Authguard checkout nor a saved browser session. Authguard 2.3.7 supplies its official ESM Module Federation remote at the shared Gateway origin.
 The host shares compatible React 19.3.0 singletons, mounts management pages in Shadow DOM,
 and preserves its header/workspace state; its build no longer patches or republishes Authguard Web.
 The upstream management API prefix is /auth/management/api/*, leaving Sigbot /api/* intact.

@@ -1,8 +1,9 @@
-use authguard_sdk_rust::sdk::sign_access_context;
-use authguard_sdk_rust::sdk::AccessContext;
-use authguard_sdk_rust::sdk::AccessContextInput;
-use authguard_sdk_rust::sdk::HeaderAccessContextResolver;
-use authguard_sdk_rust::sdk::ACCESS_CONTEXT_HEADER;
+use authguard_sdk_rust::sdk::authz::sign_access_context;
+use authguard_sdk_rust::sdk::authz::AccessContext;
+use authguard_sdk_rust::sdk::authz::AccessContextInput;
+use authguard_sdk_rust::sdk::authz::HeaderAccessContextResolver;
+use authguard_sdk_rust::sdk::authz::ACCESS_CONTEXT_HEADER;
+use authguard_sdk_rust::sdk::authz::SCOPE_TOKEN_HEADER;
 use axum::http::HeaderMap;
 use axum::http::HeaderValue;
 use axum::http::Method;
@@ -50,17 +51,33 @@ impl Fixture {
 struct ScopeTokenFixture {
     encoded: String,
 }
+
 #[async_trait::async_trait]
-impl authguard_sdk_rust::sdk::ScopeTokenClient for ScopeTokenFixture {
-    async fn resolve_scope(&self, token: &str) -> Result<String, authguard_sdk_rust::sdk::AccessError> {
+impl authguard_sdk_rust::sdk::authz::ScopeTokenClient for ScopeTokenFixture {
+    async fn resolve_scope(&self, token: &str) -> Result<String, authguard_sdk_rust::sdk::authz::AccessError> {
         if token == "isolated-scope-token" {
             Ok(self.encoded.clone())
         } else {
-            Err(authguard_sdk_rust::sdk::AccessError::InvalidContext(
+            Err(authguard_sdk_rust::sdk::authz::AccessError::InvalidContext(
                 "invalid fixture token".into(),
             ))
         }
     }
+}
+
+#[tokio::test]
+async fn rejects_conflicting_direct_context_and_scope_token_headers() {
+    let provider = Fixture::provider();
+    let mut headers = Fixture::headers(&Fixture::context("10", "alice"));
+    assert!(provider
+        .authenticate(&headers, &Method::GET, "/api/v1/workflows")
+        .await
+        .is_ok());
+    headers.insert(SCOPE_TOKEN_HEADER, HeaderValue::from_static("opaque-context"));
+    assert!(provider
+        .authenticate(&headers, &Method::GET, "/api/v1/workflows")
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -76,8 +93,8 @@ async fn bearer_bridge_uses_the_official_signed_header_and_grpc_scope_resolvers(
         provider: sigbot_core::config::authguard::AuthguardProviderKind::Grpc,
         ..Default::default()
     };
-    let resolver = authguard_sdk_rust::sdk::GrpcAccessContextResolver::new(Arc::new(ScopeTokenFixture {
-        encoded: authguard_sdk_rust::sdk::encode_access_context(&context).unwrap(),
+    let resolver = authguard_sdk_rust::sdk::authz::GrpcAccessContextResolver::new(Arc::new(ScopeTokenFixture {
+        encoded: authguard_sdk_rust::sdk::authz::encode_access_context(&context).unwrap(),
     }));
     let provider = AuthguardProvider::with_resolver(config, Arc::new(resolver));
     assert_eq!(

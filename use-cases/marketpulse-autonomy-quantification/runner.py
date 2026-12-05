@@ -41,6 +41,7 @@ class CaseBootstrap:
         digest = hashlib.sha256(requirements.read_bytes()).hexdigest()
         marker = interpreter.parent.parent / ".requirements.sha256"
         if not marker.is_file() or marker.read_text().strip() != digest:
+            # VCS pins can change while the distribution keeps the same package version.
             subprocess.run(
                 [
                     str(interpreter),
@@ -48,6 +49,7 @@ class CaseBootstrap:
                     "pip",
                     "install",
                     "--disable-pip-version-check",
+                    "--force-reinstall",
                     "-r",
                     str(requirements),
                 ],

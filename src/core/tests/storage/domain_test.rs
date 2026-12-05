@@ -1,5 +1,5 @@
 use anyhow::Result;
-use authguard_sdk_rust::sdk::{AccessGrantSet, RequestAccess};
+use authguard_sdk_rust::sdk::authz::{AccessGrantSet, RequestAccess};
 use serde_json::{json, Value};
 use sigbot_core::context::identity::RequestIdentity;
 use sigbot_core::modules::domain::handler::resource::ResourceHandler;
