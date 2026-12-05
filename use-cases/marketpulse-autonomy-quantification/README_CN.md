@@ -11,7 +11,7 @@ Kubernetes 用例显式安装独立的 Authguard 中间件 Release；Docker 运�
 唯一 `web` 场景在一个全新浏览器会话中，经 HTTPS Gateway 访问 Sigbot 与 Authguard，
 使用前序场景产生的真实业务事实。验收 Overview、行情/新闻、连接、Workflow 事件、通知、Worker，
 以及五节点配置保存/重开、实际启停请求和模式冲突拒绝。
-Authguard 2.3.5 通过同源 Envoy 加载 ESM Module Federation remote；Shadow DOM 与 MemoryRouter 拥有管理区域，Sigbot 保留 Header 和工作区状态。侧栏、个人菜单激活同一访问管理路由。
+Authguard 2.3.7 通过同源 Envoy 加载 ESM Module Federation remote；Shadow DOM 与 MemoryRouter 拥有管理区域，Sigbot 保留 Header 和工作区状态。侧栏、个人菜单激活同一访问管理路由。
 Paper/Live、ZH/EN、白天/暗夜、Access Management 和管理凭据均位于个人菜单；
 凭据仅在内存中保存并以密码框输入，登录不会自动授予 IAM 权限。
 浏览器不拦截 API，全部截图集中在 `reports/<UTC时间>/web/`。
@@ -131,7 +131,7 @@ TimescaleDB 的验收端口转发走 Kubernetes API 的 TLS 隧道；Pod 回环�
 
 个人菜单组合官方 LanguageMenuItem、ThemeMenuItem、AccessManagementMenuItem、ApiTokenMenuItem 与 SignOutMenuItem。Sigbot 拥有菜单容器、Paper/Live 确认、导航和会话清理；首次菜单或页面激活前不加载 remote。受控属性与回调同步语言/主题，菜单专属 Shadow 样式保留中文/英文子集与图标主题，未复制上游控件。
 
-Chart 与官方 AuthN/AuthZ/Web 镜像固定为 2.3.5。远程入口为
+Chart 与官方 AuthN/AuthZ/Web 镜像固定为 2.3.7。远程入口为
 /auth/assets/authguard-remoteEntry.js，管理 API 使用 /auth/management/api/*，
 业务 /api/* 仍归 Sigbot。Host 的 React / React DOM 对齐 19.3.0 单例，
 使用 @module-federation/vite 1.25.0 和 loaded-first 共享策略。

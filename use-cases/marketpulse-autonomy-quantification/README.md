@@ -13,7 +13,7 @@ The Kubernetes case explicitly installs an independent Authguard middleware rele
 The single `web` journey uses one fresh browser session through the HTTPS Gateway.
 It checks actual Overview counts, persisted prices/news, connections, workflow events,
 notification receipts, workers, five-node configuration persistence, start/stop requests
-and mode mismatch rejection. Authguard 2.3.5 Access Management loads as an ESM Module Federation remote through
+and mode mismatch rejection. Authguard 2.3.7 Access Management loads as an ESM Module Federation remote through
 the same Envoy origin. Its Shadow DOM and MemoryRouter own the management body;
 Sigbot retains its header and workspace state. Sidebar/profile entries use one route.
 Paper/Live, ZH/EN, light/dark, Access Management and management credentials share the
@@ -134,7 +134,7 @@ TimescaleDB acceptance uses the Kubernetes API TLS tunnel. The case permits pass
 
 The profile dropdown composes the released LanguageMenuItem, ThemeMenuItem, AccessManagementMenuItem, ApiTokenMenuItem and SignOutMenuItem. Sigbot owns the dropdown, Paper/Live confirmation, navigation and session cleanup. Menu/page imports remain lazy until first activation; controlled callbacks synchronize preferences. A small menu-only shadow stylesheet retains the requested Chinese/English subset and icon themes without copying upstream controls.
 
-The chart and official AuthN/AuthZ/Web images are pinned to 2.3.5. The remote entry is
+The chart and official AuthN/AuthZ/Web images are pinned to 2.3.7. The remote entry is
 /auth/assets/authguard-remoteEntry.js; management calls use /auth/management/api/*,
 leaving /api/* owned by Sigbot. Host React and React DOM use the remote-compatible
 19.3.0 singleton, with @module-federation/vite 1.25.0 and loaded-first sharing.
@@ -143,4 +143,4 @@ The profile menu is 240px wide, uses identical 中文 | EN labels in either loca
 and exposes icon-only Light/Dark controls with accessible names.
 Federation checks remain inside runner.py --scenario web and its timestamped report.
 
-The business chart vendors `authguard-charts` as the opt-in `authguard-middleware` dependency. The Kubernetes case owns separate `sigbot-authguard` and `sigbot` Helm releases; ordinary Sigbot upgrades keep `authguard-middleware.enabled=false`. User access uses Authorization Code + S256 PKCE. The explicit mock identity directory supplies a distinct WORKLOAD candidate per workflow; real Authguard materializes its UUID v7 identity, applies grants and issues workload tokens through `private_key_jwt` using the pinned Python SDK. Its generated private key stays in the owner-only case runtime. Browser and workload tokens both come from `/auth/oidc/token`; no legacy password grant is used.
+The business chart vendors `authguard-charts` as the opt-in `authguard-middleware` dependency. The Kubernetes case owns separate `sigbot-authguard` and `sigbot` Helm releases; ordinary Sigbot upgrades keep `authguard-middleware.enabled=false`. User access uses Authorization Code + S256 PKCE. The explicit mock identity directory supplies a distinct WORKLOAD candidate per workflow; real Authguard materializes its UUID v7 identity, applies grants and issues workload tokens through `private_key_jwt` using the pinned Python SDK AuthguardAuthnClient.for_workload_identity() factory. Its generated private key stays in the owner-only case runtime. Browser and workload tokens both come from `/auth/oidc/token`; no legacy password grant is used.

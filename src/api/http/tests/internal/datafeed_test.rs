@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use authguard_sdk_rust::sdk::{
+use authguard_sdk_rust::sdk::authz::{
     sign_access_context, AccessContext, AccessContextInput, HeaderAccessContextResolver, ACCESS_CONTEXT_HEADER,
 };
 use chrono::Utc;
