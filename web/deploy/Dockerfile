@@ -8,6 +8,7 @@ COPY web/ ./
 RUN npm run build
 FROM ${WEB_IMAGE}
 LABEL org.opencontainers.image.source="https://github.com/sigbot-labs/sigbot-core"
-COPY web/deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY web/deploy/nginx.conf /etc/nginx/templates/default.conf.template
+COPY web/deploy/15-sigbot-tls.envsh /docker-entrypoint.d/15-sigbot-tls.envsh
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080

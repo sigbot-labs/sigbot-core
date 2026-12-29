@@ -9,15 +9,14 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AuthguardProperties {
+    pub enabled: bool,
+    pub application_id: String,
     pub provider: AuthguardProviderKind,
     pub service_tenant_id: Option<Uuid>,
     pub service_env: Option<String>,
     pub service_principal_id: Option<String>,
     pub service: String,
     pub partition: String,
-    pub region: String,
-    pub read_action: String,
-    pub write_action: String,
     /// Trusted external OAuth/OIDC authority advertised by protocol discovery.
     pub oauth: Option<OAuthDiscoveryProperties>,
 }
@@ -33,15 +32,14 @@ pub enum AuthguardProviderKind {
 impl Default for AuthguardProperties {
     fn default() -> Self {
         Self {
+            enabled: false,
+            application_id: "sigbot".into(),
             provider: AuthguardProviderKind::SignedHeader,
             service_tenant_id: None,
             service_env: None,
             service_principal_id: None,
             service: "sigbot".into(),
             partition: "default".into(),
-            region: "global".into(),
-            read_action: "sigbot:read".into(),
-            write_action: "sigbot:write".into(),
             oauth: None,
         }
     }

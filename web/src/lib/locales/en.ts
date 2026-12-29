@@ -1,5 +1,9 @@
 export const english: Record<string, string> = {
   访问管理: "Access Management",
+  个人资料: "Profile",
+  访问令牌: "Access token",
+  请登录后连接工作台: "Sign in to connect to the workspace",
+  登录失败: "Sign-in failed",
   访问管理暂时无法加载: "Access Management is unavailable",
   返回工作台: "Back to workspace",
   正在加载访问管理: "Loading Access Management…",

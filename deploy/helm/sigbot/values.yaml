@@ -5,6 +5,8 @@ global:
   imageRegistry: ''
   imagePullSecrets: []
   storageClass: ''
+  pki:
+    issuerRef: {}
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -42,6 +44,11 @@ sigbot:
     pullPolicy: IfNotPresent
   api:
     enabled: true
+    standalone:
+      tokenSecretName: ''
+      tenantId: ''
+      environment: ''
+      principalId: ''
     replicaCount: 1
     service:
       type: ClusterIP
@@ -73,8 +80,10 @@ sigbot:
       controllerName: gateway.envoyproxy.io/gatewayclass-controller
       envoyDeploymentName: ''
       listenerPort: 8443
+      redirectPort: 8080
       tlsSecretName: ''
       authguardService: ''
+      publicOrigin: ''
       accessManagement:
         enabled: true
       namespace: ''
@@ -191,82 +200,98 @@ secrets:
   existingSecret: sigbot-runtime
   workerExistingSecret: sigbot-workers
   revision: '1'
-authguard-middleware:
-  enabled: false
-  nameOverride: authguard
-  theme:
-    files: files/authguard-theme/*
-  authguard:
-    authn:
-      enabled: true
-      image:
-        repository: ghcr.io/wl4g/authguard
-        tag: 2.3.7
-        pullPolicy: IfNotPresent
-    authz:
-      enabled: true
-      networkPolicy:
-        apiPodSelector:
-          app.kubernetes.io/name: envoy
-      image:
-        repository: ghcr.io/wl4g/authguard
-        tag: 2.3.7
-        pullPolicy: IfNotPresent
-    web:
-      enabled: true
-      image:
-        repository: ghcr.io/wl4g/authguard-web
-        tag: 2.3.7
-        pullPolicy: IfNotPresent
-  envoy_gateway:
-    global:
-      images:
-        envoyGateway:
-          image: docker.io/envoyproxy/gateway:v1.9.0
+authguard:
+  integration:
+    enabled: false
+    applicationId: sigbot
+    issuer: ''
+    environment: ''
+    upstreams: {}
+  server:
+    enabled: false
+    nameOverride: authguard
+    certmanager:
+      enabled: false
+    theme:
+      files: files/authguard-theme/*
+    authguard:
+      authn:
+        enabled: true
+        image:
+          repository: ghcr.io/wl4g/authguard
+          tag: 6.2.0
           pullPolicy: IfNotPresent
-        envoyProxy:
-          image: docker.io/envoyproxy/envoy:distroless-v1.36.4
+      authz:
+        enabled: true
+        networkPolicy:
+          apiPodSelector:
+            app.kubernetes.io/name: envoy
+        image:
+          repository: ghcr.io/wl4g/authguard
+          tag: 6.2.0
           pullPolicy: IfNotPresent
-        ratelimit:
-          image: docker.io/envoyproxy/ratelimit:17b1956c
+      web:
+        enabled: true
+        image:
+          repository: ghcr.io/wl4g/authguard-web
+          tag: 6.2.0
           pullPolicy: IfNotPresent
-  redis_cluster:
-    image:
-      registry: docker.io
-      repository: bitnamilegacy/redis-cluster
-      tag: 7.0.14-debian-11-r3
-      pullPolicy: IfNotPresent
-      digest: ''
-    existingSecret: authguard-secrets
-    existingSecretPasswordKey: AUTHGUARD__CACHE__REDIS__PASSWORD
-    redis:
-      customStartupProbe: &redis_startup_probe
-        exec:
-          command: [sh, -c, /scripts/ping_readiness_local.sh 10]
-        initialDelaySeconds: 5
-        periodSeconds: 5
-        timeoutSeconds: 10
-        successThreshold: 1
-        failureThreshold: 60
-      livenessProbe:
-        timeoutSeconds: 10
-      readinessProbe:
-        timeoutSeconds: 10
-  postgresql:
-    image:
-      registry: registry-1.docker.io
-      repository: bitnami/postgresql
-      tag: latest
-      digest: ''
-    auth:
+    envoy_gateway:
+      ext_authz:
+        gateway:
+          create: false
+      global:
+        images:
+          envoyGateway:
+            image: docker.io/envoyproxy/gateway:v1.9.0
+            pullPolicy: IfNotPresent
+          envoyProxy:
+            image: docker.io/envoyproxy/envoy:distroless-v1.36.4
+            pullPolicy: IfNotPresent
+          ratelimit:
+            image: docker.io/envoyproxy/ratelimit:17b1956c
+            pullPolicy: IfNotPresent
+    redis_cluster:
+      image:
+        registry: docker.io
+        repository: bitnamilegacy/redis-cluster
+        tag: 7.0.14-debian-11-r3
+        pullPolicy: IfNotPresent
+        digest: ''
       existingSecret: authguard-secrets
-      secretKeys:
-        adminPasswordKey: AUTHGUARD__STORAGE__POSTGRES__PASSWORD
-        userPasswordKey: AUTHGUARD__STORAGE__POSTGRES__PASSWORD
-  secrets:
-    provider: kubernetes
-    kubernetes:
-      existingSecret: authguard-secrets
+      existingSecretPasswordKey: AUTHGUARD__CACHE__REDIS__PASSWORD
+      redis:
+        customStartupProbe: &redis_startup_probe
+          exec:
+            command: [sh, -c, /scripts/ping_readiness_local.sh 10]
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 10
+          successThreshold: 1
+          failureThreshold: 60
+        livenessProbe:
+          timeoutSeconds: 10
+        readinessProbe:
+          timeoutSeconds: 10
+    postgresql:
+      image:
+        registry: registry-1.docker.io
+        repository: bitnami/postgresql
+        tag: latest
+        digest: ''
+      primary:
+        extendedConfiguration: |
+          ssl_groups = 'secp256r1'
+      auth:
+        existingSecret: authguard-secrets
+        secretKeys:
+          adminPasswordKey: AUTHGUARD__STORAGE__POSTGRES__PASSWORD
+          userPasswordKey: AUTHGUARD__STORAGE__POSTGRES__PASSWORD
+    secrets:
+      provider: kubernetes
+      kubernetes:
+        authnSecretName: authguard-authn-secrets
+        authzSecretName: authguard-authz-secrets
 postgres:
   fullnameOverride: sigbot-postgres
   image:

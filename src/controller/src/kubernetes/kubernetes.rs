@@ -27,11 +27,13 @@ use std::sync::Arc;
 pub(super) struct KubernetesRuntime<'a> {
     pub(super) namespace: &'a str,
     pub(super) runtime_secret: &'a str,
+    pub(super) workload_identity_secret: &'a str,
     pub(super) runtime_config_map: &'a str,
     pub(super) service_account: &'a str,
     pub(super) log_pvc_prefix: &'a str,
     pub(super) egress_cidrs: &'a [String],
     pub(super) egress_ports: &'a [u16],
+    pub(super) host_aliases: &'a std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -101,20 +103,24 @@ impl KubernetesController {
             WorkerConfiguration::Kubernetes {
                 namespace,
                 runtime_secret,
+                workload_identity_secret,
                 runtime_config_map,
                 service_account,
                 log_pvc_prefix,
                 egress_cidrs,
                 egress_ports,
+                host_aliases,
                 ..
             } => Ok(KubernetesRuntime {
                 namespace,
                 runtime_secret,
+                workload_identity_secret,
                 runtime_config_map,
                 service_account,
                 log_pvc_prefix,
                 egress_cidrs,
                 egress_ports,
+                host_aliases,
             }),
             _ => anyhow::bail!("Kubernetes worker requires Kubernetes runtime configuration"),
         }
@@ -184,6 +190,7 @@ impl KubernetesController {
                     },
                     "spec": {
                         "automountServiceAccountToken": false,
+                        "hostAliases": runtime.host_aliases.iter().map(|(ip, hostnames)| json!({"ip":ip,"hostnames":hostnames})).collect::<Vec<_>>(),
                         "serviceAccountName": runtime.service_account,
                         "terminationGracePeriodSeconds": 30,
                         "securityContext": {
@@ -228,6 +235,22 @@ impl KubernetesController {
                 }
             }
         });
+        if plan.module == "datafeed" && !runtime.workload_identity_secret.is_empty() {
+            ensure!(
+                runtime.workload_identity_secret != runtime.runtime_secret,
+                "Datafeed workload identity requires a separate Secret"
+            );
+            manifest["spec"]["template"]["spec"]["volumes"].as_array_mut().unwrap().push(json!({
+                "name":"workload-identity", "secret":{"secretName":runtime.workload_identity_secret,
+                    "items":[{"key":"workload.pem","path":"workload.pem"},{"key":"gateway-ca.crt","path":"gateway-ca.crt"}]}
+            }));
+            manifest["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "name":"workload-identity", "mountPath":"/etc/sigbot/credentials", "readOnly":true
+                }));
+        }
         if plan.persistent_logs {
             let claim = plan.log_volume_name(runtime.log_pvc_prefix)?;
             manifest

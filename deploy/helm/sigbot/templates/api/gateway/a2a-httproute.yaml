@@ -5,7 +5,9 @@ metadata:
   name: {{ include "sigbot.fullname" . }}-a2a
   labels:
     {{- include "sigbot.labels" . | nindent 4 }}
+    {{- if .Values.authguard.integration.enabled }}
     authguard.io/protected: "true"
+    {{- end }}
 spec:
   {{- include "sigbot.apiRouteSpec" . | nindent 2 }}
   rules:

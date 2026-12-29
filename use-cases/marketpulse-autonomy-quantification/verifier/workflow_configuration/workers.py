@@ -6,6 +6,7 @@ import re
 import shlex
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import psycopg
 import yaml
@@ -243,10 +244,19 @@ class KubernetesWorkers(E2EKubernetesDeployer):
         from verifier.workflow_configuration.runtime_fixture import RuntimeApiFixture
 
         api = RuntimeApiFixture(RuntimeConfiguration(self.context))
-        api.signing_key = os.environ[api.signing_variable]
         workflow_id = E2EOtherDefinitions.generate()
         namespace = self.context.config["deployment"]["namespace"]
-        api_name = self.service_name("api")
+        services = self.resource("services", namespace=namespace)["items"]
+        gateway = next(
+            item
+            for item in services
+            if item["metadata"]
+            .get("labels", {})
+            .get("gateway.envoyproxy.io/owning-gateway-name")
+            == "sigbot-gateway"
+        )
+        api_name = gateway["metadata"]["name"]
+        gateway_port = urlsplit(self.context.endpoint("gateway")).port
         api_service = self.resource("service", api_name, namespace=namespace)
         api_addresses = {api_service["spec"]["clusterIP"]}
         endpoints = self.resource("endpoints", api_name, namespace=namespace)
@@ -260,7 +270,7 @@ class KubernetesWorkers(E2EKubernetesDeployer):
         )
         mqtt = self.context.config["mqtt"]
         secrets = {
-            "SIGBOT__SECRETS__VALUES__RUNTIME_API_TOKEN": api.token(workflow_id),
+            **api.environment("datafeed", workflow_id),
             self.context.config["token_env"]: self.context.secret("token_env"),
             "SIGBOT__SECRETS__VALUES__MARKETPULSE_API_TOKEN": self.context.secret(
                 "token_env"
@@ -268,6 +278,32 @@ class KubernetesWorkers(E2EKubernetesDeployer):
             "SIGBOT__SECRETS__VALUES__MQTT_PASSWORD": os.environ[mqtt["password_env"]],
             "SIGBOT__STORAGE__POSTGRES__PASSWORD": host_database["password"],
         }
+        identity = {
+            "workload.pem": Path(
+                secrets["AUTHGUARD__SDK__AUTHN__PRIVATE_KEY_FILE"]
+            ).read_text(),
+            "gateway-ca.crt": Path(
+                secrets["AUTHGUARD__SDK__AUTHN__TLS_CA_FILE"]
+            ).read_text(),
+        }
+        self.apply(
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "type": "Opaque",
+                "metadata": {
+                    "name": "sigbot-runtime-identity",
+                    "namespace": self.namespace,
+                },
+                "stringData": identity,
+            }
+        )
+        secrets[
+            "AUTHGUARD__SDK__AUTHN__PRIVATE_KEY_FILE"
+        ] = "/etc/sigbot/credentials/workload.pem"
+        secrets[
+            "AUTHGUARD__SDK__AUTHN__TLS_CA_FILE"
+        ] = "/etc/sigbot/credentials/gateway-ca.crt"
         self.apply(
             {
                 "apiVersion": "v1",
@@ -283,7 +319,9 @@ class KubernetesWorkers(E2EKubernetesDeployer):
             )
         )
         public = {
-            "SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT": f"http://sigbot-server.{namespace}.svc.cluster.local:9000",
+            "SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT": self.context.endpoint(
+                "gateway"
+            ),
             "SIGBOT__STORAGE__PROVIDER": "Postgres",
             "SIGBOT__STORAGE__POSTGRES__HOST": self.database_ip,
             "SIGBOT__STORAGE__POSTGRES__PORT": "5432",
@@ -397,7 +435,7 @@ class KubernetesWorkers(E2EKubernetesDeployer):
         }
         config["services"]["platform"]["api"]["internal"].update(
             namespace=namespace,
-            endpoint=f"http://sigbot-server.{namespace}.svc.cluster.local:9000",
+            endpoint=self.context.endpoint("gateway"),
         )
         config["services"]["component"]["strategy"]["policy"]["network"] = {
             "mode": "allowlist",
@@ -423,14 +461,24 @@ class KubernetesWorkers(E2EKubernetesDeployer):
                     {"host": self.database_ip, "port": 5432},
                     {"host": self.broker_ip, "port": 1883},
                     {
-                        "host": f"sigbot-server.{namespace}.svc.cluster.local",
-                        "port": 9000,
+                        "host": gateway["spec"]["clusterIP"],
+                        "port": gateway_port,
                     },
                     {"host": service["spec"]["clusterIP"], "port": 8080},
                 ]
             ),
             "MARKETPULSE_WORKER_CONFIG_PATH": str(directory / "config.json"),
             "MARKETPULSE_WORKER_SNAPSHOT_PATH": str(directory / "snapshot.json"),
+            "MARKETPULSE_WORKER_HOST_ALIASES": json.dumps(
+                {
+                    gateway["spec"]["clusterIP"]: [
+                        urlsplit(self.context.endpoint("gateway")).hostname
+                    ]
+                }
+            ),
+            "MARKETPULSE_WORKER_EGRESS_PORTS": json.dumps(
+                [1883, 5432, 6379, 8080, 443, gateway_port]
+            ),
             "MARKETPULSE_WORKER_EGRESS_CIDRS": json.dumps(
                 [address + "/32" for address in sorted(destinations)]
             ),

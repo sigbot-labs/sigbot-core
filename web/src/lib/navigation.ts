@@ -1,3 +1,4 @@
+import { AuthguardRuntime } from "./authguard";
 import { pageNames, type PageName } from "./types";
 import type { Language, Theme } from "./preferences";
 
@@ -12,7 +13,11 @@ export class WorkspaceNavigation {
       history.replaceState(null, "", url.pathname + url.search + url.hash);
     }
     const page = location.hash.slice(1).split("?")[0] as PageName;
-    return pageNames.includes(page) ? page : "overview";
+    return pageNames.includes(page) &&
+      (AuthguardRuntime.enabled ||
+        !["access-management", "account-security", "profile"].includes(page))
+      ? page
+      : "overview";
   }
   static loginUrl(language: Language, theme: Theme): string {
     const url = new URL(location.href);

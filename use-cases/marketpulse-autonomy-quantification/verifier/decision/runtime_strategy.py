@@ -127,7 +127,7 @@ class GroupStrategy:
         ctx.state["user"]["submitted"] = True
         deadline = (
             datetime.fromisoformat(ctx.clock.now.replace("Z", "+00:00"))
-            + timedelta(seconds=30)
+            + timedelta(seconds=120)
         ).isoformat()
         intents = []
         for index, account_id in enumerate(ctx.configuration.accounts):

@@ -59,12 +59,14 @@ impl RedisRecovery {
             configuration: WorkerConfiguration::Kubernetes {
                 namespace: namespace.clone(),
                 runtime_secret: secret.clone(),
+                workload_identity_secret: String::new(),
                 runtime_config_map: secret.clone(),
                 service_account: secret.clone(),
                 secret_revision: "1".into(),
                 log_pvc_prefix: String::new(),
                 egress_cidrs: vec![],
                 egress_ports: vec![],
+                host_aliases: BTreeMap::new(),
             },
             middleware: TenantMiddlewareConfiguration {
                 redis: Some(MiddlewareDeployment {

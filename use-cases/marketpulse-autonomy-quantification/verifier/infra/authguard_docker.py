@@ -20,7 +20,14 @@ class AuthguardDocker:
             },
         }
         routes = []
-        for path in ("/auth/login", "/auth/oidc/callback", "/auth/account/security"):
+        for path in (
+            "/auth/login",
+            "/auth/register",
+            "/auth/activate",
+            "/auth/oidc/callback",
+            "/auth/account/security",
+            "/auth/profile",
+        ):
             routes.append(
                 {
                     "match": {
@@ -36,24 +43,32 @@ class AuthguardDocker:
         routes.append(
             {
                 "match": {"prefix": "/auth/management/"},
-                "route": {"cluster": "authguard-api", "prefix_rewrite": "/"},
+                "route": {
+                    "cluster": "authguard-api",
+                    "prefix_rewrite": "/",
+                    "timeout": "60s",
+                },
                 "typed_per_filter_config": disabled,
             }
         )
-        for prefix, cluster in (
-            ("/auth/assets/", "authguard-web"),
-            ("/auth/", "authguard-authn"),
-            ("/.well-known/", "authguard-authn"),
+        for prefix, route in (
+            ("/auth/assets/", {"cluster": "authguard-web"}),
+            ("/auth/", {"cluster": "authguard-authn", "timeout": "60s"}),
+            ("/.well-known/", {"cluster": "authguard-authn"}),
         ):
             entry = {
                 "match": {"prefix": prefix},
-                "route": {"cluster": cluster},
+                "route": route,
                 "typed_per_filter_config": disabled,
             }
             routes.append(entry)
-        routes.append(
-            {"match": {"prefix": "/api/"}, "route": {"cluster": "sigbot-api"}}
-        )
+        for prefix in ("/api/", "/internal/"):
+            routes.append(
+                {
+                    "match": {"prefix": prefix},
+                    "route": {"cluster": "sigbot-api", "timeout": "0s"},
+                }
+            )
         routes.append(
             {
                 "match": {"prefix": "/"},
@@ -77,7 +92,7 @@ class AuthguardDocker:
                         "payload_in_metadata": "authguard-authn",
                         "remote_jwks": {
                             "http_uri": {
-                                "uri": "http://sigbot-authguard-authn:8082/auth/oidc/jwks",
+                                "uri": "https://sigbot-authguard-authn:8082/auth/oidc/jwks",
                                 "cluster": "authguard-authn",
                                 "timeout": "5s",
                             },
@@ -89,7 +104,11 @@ class AuthguardDocker:
                     {
                         "match": {"prefix": "/api/"},
                         "requires": {"provider_name": "authguard-authn"},
-                    }
+                    },
+                    {
+                        "match": {"prefix": "/internal/"},
+                        "requires": {"provider_name": "authguard-authn"},
+                    },
                 ],
             },
         }
@@ -110,6 +129,7 @@ class AuthguardDocker:
             "@type": "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
             "stat_prefix": "sigbot_gateway",
             "codec_type": "AUTO",
+            "upgrade_configs": [{"upgrade_type": "websocket"}],
             "route_config": {
                 "name": "sigbot",
                 "virtual_hosts": [
@@ -133,7 +153,14 @@ class AuthguardDocker:
         }
         listener = {
             "name": "https",
-            "address": {"socket_address": {"address": "0.0.0.0", "port_value": 8443}},
+            "address": {
+                "socket_address": {
+                    "address": "0.0.0.0",
+                    "port_value": context.config["deployment"]["authguard"][
+                        "gateway_port"
+                    ],
+                }
+            },
             "filter_chains": [
                 {
                     "filters": [
@@ -150,9 +177,9 @@ class AuthguardDocker:
                                 "tls_certificates": [
                                     {
                                         "certificate_chain": {
-                                            "filename": "/tls/gateway.crt"
+                                            "filename": "/tls/tls.crt"
                                         },
-                                        "private_key": {"filename": "/tls/gateway.key"},
+                                        "private_key": {"filename": "/tls/tls.key"},
                                     }
                                 ]
                             },
@@ -173,7 +200,7 @@ class AuthguardDocker:
             cluster = {
                 "name": name,
                 "type": "STRICT_DNS",
-                "connect_timeout": "5s",
+                "connect_timeout": "15s",
                 "load_assignment": {
                     "cluster_name": name,
                     "endpoints": [
@@ -194,11 +221,75 @@ class AuthguardDocker:
                     ],
                 },
             }
+            cluster["transport_socket"] = {
+                "name": "envoy.transport_sockets.tls",
+                "typed_config": {
+                    "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext",
+                    "sni": host,
+                    "common_tls_context": {
+                        "validation_context": {
+                            "trusted_ca": {"filename": "/tls/ca.crt"},
+                            "match_typed_subject_alt_names": [
+                                {"san_type": "DNS", "matcher": {"exact": host}}
+                            ],
+                        },
+                        **(
+                            {"alpn_protocols": ["h2"]}
+                            if name == "authguard-check"
+                            else {}
+                        ),
+                    },
+                },
+            }
             if name == "authguard-check":
                 cluster["http2_protocol_options"] = {}
             clusters.append(cluster)
+        redirect = {
+            "name": "http-redirect",
+            "address": {"socket_address": {"address": "0.0.0.0", "port_value": 8080}},
+            "filter_chains": [
+                {
+                    "filters": [
+                        {
+                            "name": "envoy.filters.network.http_connection_manager",
+                            "typed_config": {
+                                "@type": connection["@type"],
+                                "stat_prefix": "https_redirect",
+                                "route_config": {
+                                    "name": "redirect",
+                                    "virtual_hosts": [
+                                        {
+                                            "name": "sigbot",
+                                            "domains": [domain, domain + ":*"],
+                                            "routes": [
+                                                {
+                                                    "match": {"prefix": "/"},
+                                                    "redirect": {
+                                                        "https_redirect": True,
+                                                        "response_code": "PERMANENT_REDIRECT",
+                                                        "port_redirect": context.config[
+                                                            "deployment"
+                                                        ]["authguard"]["gateway_port"],
+                                                    },
+                                                }
+                                            ],
+                                        }
+                                    ],
+                                },
+                                "http_filters": [connection["http_filters"][-1]],
+                            },
+                        }
+                    ]
+                }
+            ],
+        }
         (directory / "envoy.yaml").write_text(
             yaml.safe_dump(
-                {"static_resources": {"listeners": [listener], "clusters": clusters}}
+                {
+                    "static_resources": {
+                        "listeners": [listener, redirect],
+                        "clusters": clusters,
+                    }
+                }
             )
         )

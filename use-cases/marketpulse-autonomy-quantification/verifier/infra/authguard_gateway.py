@@ -13,7 +13,7 @@ class GatewayClient:
         tls = ssl.create_default_context(cafile=ca_file)
         self.client = httpx.Client(
             verify=tls,
-            timeout=30,
+            timeout=60,
             trust_env=False,
             headers={
                 "host": self.origin.netloc,

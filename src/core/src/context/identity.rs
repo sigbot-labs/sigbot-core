@@ -12,25 +12,30 @@ use uuid::Uuid;
 pub struct RequestIdentity {
     pub access: RequestAccess,
     pub resource: ResourceUrn,
+    pub(super) environment: Option<String>,
 }
 
 impl RequestIdentity {
     /// Protocol adapters may carry this value only after Authguard verification.
     pub fn to_verified_value(&self) -> serde_json::Value {
         serde_json::json!({"principal_id":self.access.principal_id,"action":self.access.action,
-            "resource_urn":self.access.resource_urn,"allow":self.access.grants.allow_resource_urns,"deny":self.access.grants.deny_resource_urns})
+            "resource_urn":self.access.resource_urn,"allow":self.access.grants.allow_resource_urns,"deny":self.access.grants.deny_resource_urns,
+            "policies":self.access.grants.policies,"environment":self.environment})
     }
 
     pub fn from_verified_value(value: serde_json::Value) -> Result<Self> {
-        Self::new(RequestAccess {
+        let mut identity = Self::new(RequestAccess {
             principal_id: serde_json::from_value(value["principal_id"].clone())?,
             action: serde_json::from_value(value["action"].clone())?,
             resource_urn: serde_json::from_value(value["resource_urn"].clone())?,
-            grants: AccessGrantSet::new(
+            grants: AccessGrantSet::with_policies(
                 serde_json::from_value(value["allow"].clone())?,
                 serde_json::from_value(value["deny"].clone())?,
+                serde_json::from_value(value["policies"].clone())?,
             ),
-        })
+        })?;
+        identity.environment = serde_json::from_value(value["environment"].clone())?;
+        Ok(identity)
     }
 
     pub fn new(access: RequestAccess) -> Result<Self> {
@@ -56,14 +61,18 @@ impl RequestIdentity {
             allowed.iter().any(|pattern| pattern.matches(&resource)),
             "resource not granted"
         );
-        Ok(Self { access, resource })
+        Ok(Self {
+            access,
+            resource,
+            environment: None,
+        })
     }
 
     pub fn principal_id(&self) -> &str {
         &self.access.principal_id
     }
     pub fn tenant_id(&self) -> &str {
-        &self.resource.tenant
+        &self.resource.resource_type
     }
 
     pub fn require_tenant(&self, tenant_id: Uuid) -> Result<()> {
@@ -84,6 +93,21 @@ impl RequestIdentity {
             tenant_id: self.tenant_id().parse()?,
         }
         .validate()?;
+        if !self.access.grants.policies.is_empty() {
+            ensure!(self.environment.as_deref() == Some(env), "environment mismatch");
+            ensure!(
+                self.access.grants.policies.iter().any(|policy| {
+                    policy.resource_filter.is_none()
+                        && policy.row_constraints.iter().all(|(key, value)| match key.as_str() {
+                            "tenant_id" => value == self.tenant_id(),
+                            "project_id" => domain == "workflow" && value == id,
+                            _ => false,
+                        })
+                }),
+                "resource scope denied"
+            );
+            return Ok(());
+        }
         let mut resource = self.resource.clone();
         resource.path = vec!["environment".into(), env.into(), domain.into(), id.into()];
         let allowed = self

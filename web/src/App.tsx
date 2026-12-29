@@ -17,6 +17,7 @@ import {
   BrainCircuit,
   X,
 } from "lucide-react";
+import { AuthguardRuntime } from "./lib/authguard";
 import { Api, useRemote } from "./lib/api";
 import { WorkspaceNavigation } from "./lib/navigation";
 import {
@@ -37,6 +38,7 @@ import { useTranslation } from "react-i18next";
 import type {
   DeploymentEnvironment,
   AuthguardSession,
+  Identity,
   Notification,
   PageName,
 } from "./lib/types";
@@ -91,7 +93,9 @@ export default function App() {
   useEffect(() => WorkspaceEnvironment.persist(env), [env]);
   const [mobileNav, setMobileNav] = useState(false);
   const remoteMode =
-    page === "access-management" || page === "account-security";
+    page === "access-management" ||
+    page === "account-security" ||
+    page === "profile";
   const managementMode = page === "access-management";
   const previousWorkspace = useRef<PageName>("overview");
   useEffect(() => {
@@ -116,7 +120,9 @@ export default function App() {
       ? { id: page, label: "Access Management", icon: ShieldCheck }
       : page === "account-security"
         ? { id: page, label: t("账户与安全"), icon: ShieldCheck }
-        : { id: "workers", label: t("租户运行资源"), icon: Blocks });
+        : page === "profile"
+          ? { id: page, label: t("个人资料"), icon: ShieldCheck }
+          : { id: "workers", label: t("租户运行资源"), icon: Blocks });
   return (
     <WorkspaceContext.Provider
       value={{
@@ -158,18 +164,23 @@ export default function App() {
               </div>
               <div className="nav-caption">WORKSPACE</div>
               <nav aria-label={t("主导航")}>
-                {navigation.map(({ id, label, icon: Icon }) => (
-                  <a
-                    className={page === id ? "active" : ""}
-                    href={`#${id}`}
-                    aria-current={page === id ? "page" : undefined}
-                    key={id}
-                  >
-                    <Icon size={18} />
-                    <span>{t(label)}</span>
-                    {page === id && <span className="nav-active-dot" />}
-                  </a>
-                ))}
+                {navigation
+                  .filter(
+                    ({ id }) =>
+                      id !== "access-management" || AuthguardRuntime.enabled,
+                  )
+                  .map(({ id, label, icon: Icon }) => (
+                    <a
+                      className={page === id ? "active" : ""}
+                      href={`#${id}`}
+                      aria-current={page === id ? "page" : undefined}
+                      key={id}
+                    >
+                      <Icon size={18} />
+                      <span>{t(label)}</span>
+                      {page === id && <span className="nav-active-dot" />}
+                    </a>
+                  ))}
               </nav>
               <div className="sidebar-bottom">
                 <div className="boundary-note">
@@ -272,7 +283,7 @@ export default function App() {
               {remoteMode && (
                 <AccessManagement
                   key={page}
-                  security={page === "account-security"}
+                  page={page}
                   onReturn={returnToWorkspace}
                 />
               )}
@@ -287,9 +298,18 @@ export default function App() {
 function HeaderMenus() {
   const scope = useScope();
   const management = useManagement();
-  const identity = useRemote<AuthguardSession | null>("/auth/session", null, {
-    scope: "origin",
-  });
+  const identity = useRemote<AuthguardSession | Identity | null>(
+    AuthguardRuntime.usesHostedSession ? "/auth/session" : "/api/v1/identity",
+    null,
+    {
+      scope: "origin",
+    },
+  );
+  const principal =
+    identity.data &&
+    ("principal" in identity.data
+      ? identity.data.principal.principalId
+      : identity.data.principal_id);
   const notifications = useRemote<{ data: Notification[] }>(
     `/api/v1/notifications?${scope.query}`,
     { data: [] },
@@ -338,15 +358,15 @@ function HeaderMenus() {
     }
   }
   async function logout() {
-    const response = await fetch("/auth/logout", {
-      method: "POST",
-      credentials: "same-origin",
-    });
-    if (!response.ok) throw new Error(t("退出登录失败，请重试"));
+    await AuthguardRuntime.signOut();
     scope.setTradingMode("paper");
     management.clear();
-    location.assign("/auth/login");
+    if (AuthguardRuntime.usesHostedSession)
+      location.assign(
+        WorkspaceNavigation.loginUrl(scope.language, scope.theme),
+      );
   }
+  const [localToken, setLocalToken] = useState("");
   return (
     <div className="header-menus" ref={headerRef}>
       <button
@@ -370,10 +390,7 @@ function HeaderMenus() {
         aria-expanded={menu === "profile"}
         onClick={() => setMenu(menu === "profile" ? null : "profile")}
       >
-        <span>
-          {identity.data?.principal.principalId?.slice(0, 1).toUpperCase() ??
-            "S"}
-        </span>
+        <span>{principal?.slice(0, 1).toUpperCase() ?? "S"}</span>
         <ChevronDown size={13} />
       </button>
       {menu === "notifications" && (
@@ -444,53 +461,104 @@ function HeaderMenus() {
         >
           <PersonalSettings />
           <div className="profile-summary">
-            <strong title={identity.data?.principal.principalId}>
-              {identity.data?.principal.principalId ?? t("尚未登录")}
+            <strong title={principal ?? undefined}>
+              {principal ?? t("尚未登录")}
             </strong>
-            <small>
-              {identity.data ? t("已登录") : t("通过 Authguard 访问工作台")}
-            </small>
+            {identity.data && <small>{t("已登录")}</small>}
           </div>
-          <a
-            role="menuitem"
-            href="#account-security"
-            onClick={() => setMenu(null)}
-          >
-            <ShieldCheck size={16} />
-            {t("账户与安全")}
-          </a>
-          <AuthguardMenuItem
-            kind="access"
-            onActivate={() => {
-              location.hash = "access-management";
-              setMenu(null);
-            }}
-          />
-          <button
-            role="menuitem"
-            data-testid="management-credentials-menu"
-            onClick={() => {
-              setMenu(null);
-              management.requestCredentials();
-            }}
-          >
-            <KeyRound size={16} />
-            {t("管理凭据")}
-          </button>
+          {AuthguardRuntime.enabled && (
+            <>
+              <AuthguardMenuItem
+                kind="profile"
+                onActivate={() => {
+                  location.hash = "profile";
+                  setMenu(null);
+                }}
+              />
+              <a
+                role="menuitem"
+                href="#account-security"
+                onClick={() => setMenu(null)}
+              >
+                <ShieldCheck size={16} />
+                {t("账户与安全")}
+              </a>
+              <AuthguardMenuItem
+                kind="access"
+                onActivate={() => {
+                  location.hash = "access-management";
+                  setMenu(null);
+                }}
+              />
+              <button
+                role="menuitem"
+                data-testid="management-credentials-menu"
+                onClick={() => {
+                  setMenu(null);
+                  management.requestCredentials();
+                }}
+              >
+                <KeyRound size={16} />
+                {t("管理凭据")}
+              </button>
+            </>
+          )}
           <a role="menuitem" href="#workers" onClick={() => setMenu(null)}>
             <Blocks size={16} />
             {t("租户运行资源")}
           </a>
-          {identity.data ? (
-            <AuthguardMenuItem kind="signOut" onSignOut={logout} />
-          ) : (
-            <a
-              role="menuitem"
-              href={WorkspaceNavigation.loginUrl(scope.language, scope.theme)}
-            >
+          {AuthguardRuntime.enabled ? (
+            identity.data ? (
+              <AuthguardMenuItem kind="signOut" onSignOut={logout} />
+            ) : (
+              <a
+                role="menuitem"
+                href={WorkspaceNavigation.loginUrl(scope.language, scope.theme)}
+                onClick={(event) => {
+                  if (AuthguardRuntime.usesHostedSession) return;
+                  event.preventDefault();
+                  void AuthguardRuntime.signIn(event.currentTarget.href).catch(
+                    () => setError(t("登录失败")),
+                  );
+                }}
+              >
+                <LogOut size={16} />
+                {t("登录工作台")}
+              </a>
+            )
+          ) : AuthguardRuntime.accessToken && identity.data ? (
+            <button role="menuitem" onClick={logout}>
               <LogOut size={16} />
-              {t("登录工作台")}
-            </a>
+              {t("退出登录")}
+            </button>
+          ) : (
+            <form
+              className="profile-local-sign-in"
+              onSubmit={(event) => {
+                event.preventDefault();
+                AuthguardRuntime.setToken(localToken.trim());
+                setLocalToken("");
+              }}
+            >
+              <label>
+                {t("访问令牌")}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  required
+                  value={localToken}
+                  onChange={(event) => setLocalToken(event.target.value)}
+                />
+              </label>
+              {AuthguardRuntime.accessToken && identity.error && (
+                <span className="form-error" role="alert">
+                  {identity.error}
+                </span>
+              )}
+              <button className="primary-button" type="submit">
+                {t("登录工作台")}
+              </button>
+            </form>
           )}
           {error && <p className="form-error">{error}</p>}
         </section>

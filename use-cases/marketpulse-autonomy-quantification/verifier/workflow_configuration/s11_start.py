@@ -41,6 +41,8 @@ class E2ES11StartVerifier(BaseVerifier):
             "MARKETPULSE_WORKER_CONFIG_PATH",
             "MARKETPULSE_WORKER_SNAPSHOT_PATH",
             "MARKETPULSE_WORKER_EGRESS_CIDRS",
+            "MARKETPULSE_WORKER_EGRESS_PORTS",
+            "MARKETPULSE_WORKER_HOST_ALIASES",
             "MARKETPULSE_DATABASE_URL",
         ]
         environment = {name: os.environ[name] for name in variables}

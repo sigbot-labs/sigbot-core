@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use authguard_sdk_rust::sdk::authn::workloadidentity::{WorkloadIdentityClient, WorkloadIdentityOptions};
 use authguard_sdk_rust::sdk::authz::{
     sign_access_context, AccessContext, AccessContextInput, HeaderAccessContextResolver, ACCESS_CONTEXT_HEADER,
+};
+use axum::{
+    extract::{Form, Request, State},
+    middleware::Next,
+    response::{IntoResponse, Response},
+    Json,
 };
 use chrono::Utc;
 use reqwest::{Client, Method, StatusCode};
@@ -20,6 +27,7 @@ use sigbot_types::{
     },
     Uuid,
 };
+use std::{collections::HashMap, path::PathBuf};
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -29,10 +37,55 @@ struct Fixture {
     endpoint: String,
     client: Client,
     tenant: Uuid,
+    issuer: Arc<OidcFixture>,
+}
+
+struct OidcFixture {
+    key_file: PathBuf,
+    public_key: Vec<u8>,
+}
+impl OidcFixture {
+    fn new() -> anyhow::Result<Self> {
+        use std::io::Write;
+        let key = openssl::pkey::PKey::from_rsa(openssl::rsa::Rsa::generate(2048)?)?;
+        let key_file = std::env::temp_dir().join(format!("sigbot-workload-{}.pem", Uuid::now_v7()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(&key_file)?.write_all(&key.private_key_to_pem_pkcs8()?)?;
+        Ok(Self {
+            key_file,
+            public_key: key.public_key_to_pem()?,
+        })
+    }
+    async fn token(State(issuer): State<Arc<Self>>, Form(form): Form<HashMap<String, String>>) -> Json<Value> {
+        let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::RS256);
+        validation.set_issuer(&[&form["client_id"]]);
+        validation.validate_aud = false;
+        let claims = jsonwebtoken::decode::<Value>(
+            &form["client_assertion"],
+            &jsonwebtoken::DecodingKey::from_rsa_pem(&issuer.public_key).unwrap(),
+            &validation,
+        )
+        .unwrap()
+        .claims;
+        assert_eq!(claims["sub"], form["client_id"]);
+        assert_eq!(form["grant_type"], "client_credentials");
+        Json(json!({"access_token": form["client_id"], "token_type":"Bearer", "expires_in":300}))
+    }
+}
+impl Drop for OidcFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.key_file);
+    }
 }
 
 #[tokio::test]
-async fn invalid_workload_credentials_are_rejected_without_database_access() -> anyhow::Result<()> {
+async fn rejects_invalid_credentials_and_workflow_mismatches_without_database_access() -> anyhow::Result<()> {
     let mut properties = AppConfigProperties::default();
     properties.storage.postgres.inner.url = Some("postgresql://invalid:invalid@127.0.0.1:1/unavailable".into());
     let config = AppConfig::new(&properties);
@@ -49,13 +102,25 @@ async fn invalid_workload_credentials_are_rejected_without_database_access() -> 
             .unwrap()
     });
     let now = Utc::now();
-    let body = json!({"version":2,"scope":{"env":"dev","tenant_id":Uuid::now_v7()},"workflow_id":Uuid::now_v7(),"account_id":null,"node_id":1,"target_node_id":null,"run_id":Uuid::now_v7(),"seq":0,"attempt_no":0,"kind":MessageKind::Event,"event_time":now,"available_time":now,"produced_at":now,"traceparent":"00-11111111111111111111111111111111-2222222222222222-01","payload":{"source":"binance"}});
-    let response = Client::new()
+    let tenant = Uuid::now_v7();
+    let body = json!({"version":2,"scope":{"env":"dev","tenant_id":tenant},"workflow_id":Uuid::now_v7(),"account_id":null,"node_id":1,"target_node_id":null,"run_id":Uuid::now_v7(),"seq":0,"attempt_no":0,"kind":MessageKind::Event,"event_time":now,"available_time":now,"produced_at":now,"traceparent":"00-11111111111111111111111111111111-2222222222222222-01","payload":{"source":"binance"}});
+    let client = Client::new();
+    let response = client
         .post(format!("http://{address}/internal/datafeed"))
         .json(&body)
         .send()
         .await?;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let path = format!("/internal/datafeed/workflows/{}", Uuid::now_v7());
+    let response = client
+        .post(format!("http://{address}{path}"))
+        .header(ACCESS_CONTEXT_HEADER, Fixture::context(&path, Method::POST, tenant))
+        .json(&body)
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
     server.abort();
     let _ = server.await;
     Ok(())
@@ -64,11 +129,8 @@ async fn invalid_workload_credentials_are_rejected_without_database_access() -> 
 impl Fixture {
     const KEY: &'static [u8] = b"isolated-runtime-test-signing-key-32-bytes";
 
-    fn token(&self, path: &str, method: Method, tenant: Uuid) -> String {
-        let resource = format!(
-            "urn:iam:default:sigbot:global:{tenant}:{}",
-            path.trim_start_matches('/')
-        );
+    fn context(path: &str, method: Method, tenant: Uuid) -> String {
+        let resource = format!("urn:iam:default:sigbot:{tenant}:{}", path.trim_start_matches('/'));
         let context = AccessContext::new(
             AccessContextInput {
                 principal_id: "runtime-api-test".into(),
@@ -79,11 +141,9 @@ impl Fixture {
                 }
                 .into(),
                 resource_urn: resource.clone(),
-                allow_resource_urns: vec![
-                    resource,
-                    format!("urn:iam:default:sigbot:global:{tenant}:environment/dev/**"),
-                ],
+                allow_resource_urns: vec![resource, format!("urn:iam:default:sigbot:{tenant}:environment/dev/**")],
                 deny_resource_urns: vec![],
+                policies: vec![],
                 policy_revision: 1,
             },
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
@@ -92,10 +152,42 @@ impl Fixture {
         sign_access_context(&context, Self::KEY).unwrap()
     }
 
+    // This fixture models the Gateway/IAM boundary; actual JWT verification is exercised
+    // by the Authguard receiver tests and both independent full-stack E2E deployments.
+    async fn gateway(mut request: Request, next: Next) -> Response {
+        if request.uri().path().starts_with("/internal/") {
+            let tenant = request
+                .headers()
+                .get("authorization")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.strip_prefix("Bearer "))
+                .and_then(|value| value.parse::<Uuid>().ok());
+            let Some(tenant) = tenant else {
+                return StatusCode::UNAUTHORIZED.into_response();
+            };
+            let context = Self::context(request.uri().path(), request.method().clone(), tenant);
+            request
+                .headers_mut()
+                .insert(ACCESS_CONTEXT_HEADER, context.parse().unwrap());
+        }
+        next.run(request).await
+    }
+    fn runtime(&self, client_id: String) -> anyhow::Result<RuntimeApiClient> {
+        let identity = WorkloadIdentityClient::new(WorkloadIdentityOptions {
+            token_endpoint: format!("{}/oidc/token", self.endpoint),
+            client_id,
+            key_id: "test-primary".into(),
+            private_key_file: self.issuer.key_file.clone(),
+            allow_insecure_loopback: true,
+            ..WorkloadIdentityOptions::default()
+        })?;
+        RuntimeApiClient::with_workload_identity(&self.endpoint, Duration::from_secs(5), Arc::new(identity))
+    }
+
     async fn request(&self, method: Method, path: &str, body: Value) -> reqwest::Response {
         self.client
             .request(method.clone(), format!("{}{path}?env=dev", self.endpoint))
-            .header(ACCESS_CONTEXT_HEADER, self.token(path, method, self.tenant))
+            .header(ACCESS_CONTEXT_HEADER, Self::context(path, method, self.tenant))
             .json(&body)
             .send()
             .await
@@ -139,11 +231,18 @@ async fn http_configuration_and_ingestion_preserve_transactions() -> anyhow::Res
         endpoint: format!("http://{}", listener.local_addr()?),
         client: Client::new(),
         tenant: Uuid::now_v7(),
+        issuer: Arc::new(OidcFixture::new()?),
     };
+    let router = SigbotPlatformApiServer::new(state)
+        .router(None, None)
+        .layer(axum::middleware::from_fn(Fixture::gateway))
+        .merge(
+            axum::Router::new()
+                .route("/oidc/token", axum::routing::post(OidcFixture::token))
+                .with_state(fixture.issuer.clone()),
+        );
     let server = tokio::spawn(async move {
-        axum::serve(listener, SigbotPlatformApiServer::new(state).router(None, None))
-            .await
-            .unwrap();
+        axum::serve(listener, router).await.unwrap();
     });
 
     // Configuration is authored over real HTTP, including tenant ownership and all nine node types.
@@ -216,12 +315,7 @@ async fn http_configuration_and_ingestion_preserve_transactions() -> anyhow::Res
         traceparent: "00-11111111111111111111111111111111-2222222222222222-01".into(),
         payload: event,
     };
-    let endpoint = fixture.endpoint.clone();
-    let rpc = RuntimeApiClient::new(
-        &endpoint,
-        &fixture.token("/internal/datafeed", Method::POST, fixture.tenant),
-        Duration::from_secs(5),
-    )?;
+    let rpc = fixture.runtime(fixture.tenant.to_string())?;
     rpc.ingest(&message).await?;
     rpc.ingest(&message).await?;
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM mkt_event WHERE run_id=$1")
@@ -230,7 +324,7 @@ async fn http_configuration_and_ingestion_preserve_transactions() -> anyhow::Res
         .await?;
     assert_eq!(count, 1);
     assert_eq!(Fixture::outbox_state(&pool, run).await?, "pending");
-    let unauthenticated = RuntimeApiClient::new(&endpoint, "invalid", Duration::from_secs(5))?;
+    let unauthenticated = fixture.runtime("invalid".into())?;
     assert_eq!(
         unauthenticated
             .ingest(&message)
@@ -242,11 +336,7 @@ async fn http_configuration_and_ingestion_preserve_transactions() -> anyhow::Res
             .unwrap(),
         StatusCode::UNAUTHORIZED
     );
-    let other = RuntimeApiClient::new(
-        &endpoint,
-        &fixture.token("/internal/datafeed", Method::POST, Uuid::now_v7()),
-        Duration::from_secs(5),
-    )?;
+    let other = fixture.runtime(Uuid::now_v7().to_string())?;
     assert_eq!(
         other
             .ingest(&message)

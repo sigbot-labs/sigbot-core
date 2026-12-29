@@ -130,6 +130,7 @@ impl WorkerHandler {
                 network,
                 environment_file,
                 log_volume_prefix,
+                workload_identity_volume,
             } => ensure!(
                 !matches!(network.as_str(), "" | "host" | "bridge" | "none")
                     && !environment_file.is_empty()
@@ -138,17 +139,23 @@ impl WorkerHandler {
                     && environment_file
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-                    && log_volume_prefix.len() <= 128,
+                    && log_volume_prefix.len() <= 128
+                    && workload_identity_volume.len() <= 128
+                    && workload_identity_volume
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')),
                 "invalid Docker worker isolation configuration"
             ),
             WorkerConfiguration::Kubernetes {
                 namespace,
                 runtime_secret,
+                workload_identity_secret,
                 runtime_config_map,
                 service_account,
                 secret_revision,
                 egress_cidrs,
                 egress_ports,
+                host_aliases,
                 ..
             } => ensure!(
                 [
@@ -160,10 +167,23 @@ impl WorkerHandler {
                 ]
                 .iter()
                 .all(|value| !value.is_empty() && value.len() <= 253)
+                    && (workload_identity_secret.is_empty()
+                        || (workload_identity_secret != runtime_secret && workload_identity_secret.len() <= 253))
                     && egress_cidrs.len() <= 64
                     && egress_cidrs.iter().all(|cidr| Self::valid_cidr(cidr))
                     && egress_ports.len() <= 64
-                    && egress_ports.iter().all(|port| *port > 0),
+                    && egress_ports.iter().all(|port| *port > 0)
+                    && host_aliases.len() <= 64
+                    && host_aliases
+                        .iter()
+                        .all(|(ip, hosts)| ip.parse::<std::net::IpAddr>().is_ok()
+                            && !hosts.is_empty()
+                            && hosts.len() <= 64
+                            && hosts.iter().all(|host| !host.is_empty()
+                                && host.len() <= 253
+                                && host
+                                    .bytes()
+                                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')))),
                 "invalid Kubernetes worker isolation configuration"
             ),
         }

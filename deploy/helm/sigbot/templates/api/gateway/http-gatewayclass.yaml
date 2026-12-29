@@ -1,7 +1,7 @@
 {{- $gateway := .Values.sigbot.api.gateway }}
 {{- if and $gateway.enabled $gateway.create }}
-{{- if (index .Values "authguard-middleware").envoy_gateway.ext_authz.gateway.create }}
-{{- fail "set authguard-middleware.envoy_gateway.ext_authz.gateway.create=false when the platform owns the TLS Gateway" }}
+{{- if and .Values.authguard.server.enabled .Values.authguard.server.envoy_gateway.ext_authz.gateway.create }}
+{{- fail "set authguard.server.envoy_gateway.ext_authz.gateway.create=false when the platform owns the TLS Gateway" }}
 {{- end }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass

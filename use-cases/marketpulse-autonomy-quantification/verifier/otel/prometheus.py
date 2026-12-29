@@ -42,7 +42,7 @@ class PrometheusConfiguration:
     @staticmethod
     def host(context, deployment, command):
         if context.deployer == "docker":
-            return deployment.group + "-api"
+            return deployment.group
         if command == "api":
             return (
                 f"{deployment.group}-api.{deployment.kube.namespace}.svc.cluster.local"

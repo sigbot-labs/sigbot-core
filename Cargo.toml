@@ -58,7 +58,7 @@ rust.unknown_lints = "deny"
 [workspace.dependencies]
 tar = "0.4"
 # workspaces members.
-authguard-sdk-rust = { git = "https://github.com/wl4g/authguard.git", rev = "8cbce778d9a09c584bc3ff842340758f000eaddf" }
+authguard-sdk-rust = { git = "https://github.com/wl4g/authguard.git", rev = "5d10a4a97fd90ace4bd940ca8cca246f331a0f25" }
 common-audit-log = { path = "src/common/audit-log" }
 common-context = { path = "src/common/context" }
 common-error = { path = "src/common/error" }
@@ -158,6 +158,7 @@ parking_lot = "0.12"
 
 # Web HTTP libs.
 axum = { version = "0.8.3", features = ["multipart"] }
+axum-server = { version = "0.7.2", default-features = false, features = ["tls-rustls-no-provider"] }
 axum-macros = "0.5"
 hyper = "1.6.0"
 hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "http1", "tokio"] }

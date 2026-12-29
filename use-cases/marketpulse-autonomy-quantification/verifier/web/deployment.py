@@ -93,6 +93,7 @@ class WebDeployment:
             while time.monotonic() < deadline:
                 response = gateway.request("GET", "/")
                 if response.status_code == 200 and "sigbot" in response.text.lower():
+                    WebDeployment.wait_remote(context, available=True)
                     return {
                         "frontends": images,
                         "ui_origin": context.endpoint("gateway"),

@@ -1,4 +1,14 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+
+async function authguardEnabled(page: Page): Promise<boolean> {
+  await page.goto("/");
+  return page.evaluate(async () => {
+    const response = await fetch("/runtime-config.json");
+    return response.headers.get("content-type")?.includes("application/json")
+      ? Boolean((await response.json()).enabled)
+      : false;
+  });
+}
 
 // These checks use the actual web server. API responses are never intercepted.
 test("workspace navigation and account panels remain accessible", async ({
@@ -207,6 +217,10 @@ test("storage write failure cannot leave Live request headers behind a Paper ind
 test("personal menu stays compact with stable language labels and icon-only themes", async ({
   page,
 }, testInfo) => {
+  test.skip(
+    !(await authguardEnabled(page)),
+    "requires a deployment with AuthGuard integration",
+  );
   await page.goto("/");
   await page.getByRole("button", { name: "个人菜单", exact: true }).click();
   const menu = page.locator(".profile-menu");
@@ -256,6 +270,10 @@ test("personal menu stays compact with stable language labels and icon-only them
 test("management navigation preserves the unsaved workspace on return", async ({
   page,
 }) => {
+  test.skip(
+    !(await authguardEnabled(page)),
+    "requires a deployment with AuthGuard integration",
+  );
   await page.goto("/#workflows");
   await page
     .getByRole("button", { name: "新建 Workflow", exact: true })
@@ -288,6 +306,10 @@ test("management navigation preserves the unsaved workspace on return", async ({
 test("Hosted Login carries only a safe query route and restores the workspace hash", async ({
   page,
 }) => {
+  test.skip(
+    !(await authguardEnabled(page)),
+    "requires a deployment with AuthGuard integration",
+  );
   await page.goto("/?env=research_42#workflows");
   await page.getByRole("button", { name: "个人菜单", exact: true }).click();
   const href = await page
@@ -306,4 +328,28 @@ test("Hosted Login carries only a safe query route and restores the workspace ha
   await expect(page.getByLabel("当前部署环境")).toHaveValue("research_42");
   expect(new URL(page.url()).hash).toBe("#workflows");
   expect(new URL(page.url()).searchParams.has("sigbot_page")).toBe(false);
+});
+
+test("standalone deep links and settings never load AuthGuard", async ({
+  page,
+}, testInfo) => {
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/auth/") || path.startsWith("/.well-known/"))
+      calls.push(path);
+  });
+  test.skip(await authguardEnabled(page), "requires standalone mode");
+  await page.goto("/#access-management");
+  await expect(
+    page.getByRole("heading", { name: "Overview", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "个人菜单", exact: true }).click();
+  await page.getByTestId("theme-light").click();
+  await expect(page.getByLabel("访问令牌")).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("standalone-settings.png"),
+    fullPage: true,
+  });
+  expect(calls).toEqual([]);
 });

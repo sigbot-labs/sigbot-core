@@ -509,7 +509,7 @@ class E2EKubernetesDeployer(E2EProcessHelper):
                 selector=item.get("selector"),
             )
 
-    def deploy_component(self, component):
+    def deploy_component(self, component, *, hooks=True):
         import tempfile
         import yaml
         from util.images import E2EImagesDefinitions
@@ -557,6 +557,14 @@ class E2EKubernetesDeployer(E2EProcessHelper):
             yaml.safe_dump(values, file)
             path = Path(file.name)
         try:
+            from verifier.infra.authguard_certificates import AuthguardCertificates
+
+            chart = (
+                self.context.root.parents[1] / "deploy/helm/sigbot"
+                if component["directory"] == "sigbot"
+                else self.context.root / f"deploy/{component['directory']}/helm"
+            )
+            AuthguardCertificates.prepare(self, component["release"], chart, values)
             self.command(
                 helm
                 + [
@@ -573,6 +581,7 @@ class E2EKubernetesDeployer(E2EProcessHelper):
                         if component["release"] == "sigbot-authguard"
                         else []
                     ),
+                    *([] if hooks else ["--no-hooks"]),
                     "--namespace",
                     self.namespace,
                     "--timeout",
@@ -692,7 +701,7 @@ class E2EKubernetesDeployer(E2EProcessHelper):
         records = [item for item in records if item["local"] != local] + [record]
         records_path.write_text(json.dumps(records))
         records_path.chmod(0o600)
-        deadline = time.monotonic() + min(30, self.context.timeout_seconds)
+        deadline = time.monotonic() + self.context.timeout_seconds
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise RuntimeError(f"owned port-forward exited; inspect {log}")
@@ -750,6 +759,9 @@ class E2EKubernetesCleaner(E2EKubernetesDeployer):
                 except RuntimeError:
                     time.sleep(0.5)
                     self.command(operation)
+            from verifier.infra.authguard_certificates import AuthguardCertificates
+
+            AuthguardCertificates.cleanup(self)
         for namespace in owned:
             self.command(
                 self.kubectl()

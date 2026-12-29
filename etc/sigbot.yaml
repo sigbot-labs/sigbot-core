@@ -66,14 +66,13 @@ swagger:
   ui_path: "/swagger-ui"
   openapi_url: "/swagger-ui/openapi.json"
 
-# Authguard owns users, login, sessions and authorization. The HMAC key is a Secret.
+# Enable IAM when the Gateway owns login, sessions and authorization.
 authguard:
+  enabled: false
+  application_id: sigbot
   provider: signed_header
   service: sigbot
   partition: default
-  region: global
-  read_action: sigbot:read
-  write_action: sigbot:write
   # Optional OIDC authority advertised by the A2A Agent Card; no local token issuer is created.
   # oauth: { issuer: "https://your-authority.example", discovery_url: "https://your-authority.example/.well-known/openid-configuration", scopes: [] }
   oauth: null
@@ -167,7 +166,6 @@ services:
         enabled: true
         namespace: sigbot-system
         endpoint: http://127.0.0.1:9000
-        token_secret: runtime_api_token
         timeout_seconds: 10
       http:
         upload_temp_dir: /tmp/sigbot/knowledge_upload

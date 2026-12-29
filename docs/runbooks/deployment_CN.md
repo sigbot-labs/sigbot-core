@@ -45,7 +45,10 @@ make lint-helm
 deploy/helm/sigbot/bootstrap/setup-secret-k8s.sh \
   --namespace sigbot-system \
   --secret-file "$SIGBOT_SECRET_FILE" \
-  --authguard-secret-file /private/authguard-secrets.env
+  --bundled-authguard \
+  --authguard-secret-file /private/authguard-storage.env \
+  --authguard-authn-env-file /private/authguard-authn.env \
+  --authguard-authz-env-file /private/authguard-authz.env
 helm upgrade --install sigbot deploy/helm/sigbot \
   --namespace sigbot-system --timeout 10m \
   -f /tmp/sigbot-image-values.json -f "$SIGBOT_VALUES_FILE"
@@ -65,26 +68,33 @@ AWS/GCP/Vault 使用 `bootstrap/setup-secret-{aws,gcp,vault}.sh`，共同遵循 
 
 <a id="authguard"></a>
 
-## 部署设置
+## AuthGuard 部署
 
-Authguard 作为独立中间件 Release 管理。业务 Chart 通过 `authguard-middleware` 别名固定 2.3.7，普通业务发布保持 `authguard-middleware.enabled=false`。显式安装中间件时启用该开关并关闭业务工作负载，先 bootstrap 独立 Secret，再原子等待就绪。E2E 在用例命名空间中分别拥有 `sigbot-authguard` 与 `sigbot` 两个 Release；平台只引用签名 Secret，业务升级不会拥有、升级或删除 IAM 工作负载。
+Sigbot 锁定 AuthGuard 6.2.0 及对应发布的 Rust、Python SDK。`deploy/helm/authguard-server` 将上游 Chart 接入 `authguard.server`。
 
-`sigbot.api.gateway.hostnames`、`authguard-middleware.authguard.authn.applications` 和 AuthN/Web 路由配置为同源。登录 `/auth/login`、账户安全 `/auth/account/security` 与静态主题资源由 Gateway 转发到 Authguard Web；认证协议由 AuthN 处理。业务页右上角 `Access Management` 打开同源 `/principals`，IAM 的 Principal/Policy 页面和管理 API 由 Gateway 转到真实 Authguard 服务。管理 API 仍要求 Authguard 管理凭据，登录会话不自动等于管理权限。
+| 模式 | `authguard.server.enabled` | `authguard.integration.enabled` |
+| --- | --- | --- |
+| 独立运行（默认） | false | false |
+| 随应用部署 IAM | true | true |
+| 使用共享 IAM | false | true |
 
-需要平台拥有 TLS Gateway 时，设置 `sigbot.api.gateway.{enabled,create}=true`、`tlsSecretName`、`className`、`name`，并关闭上游 `authguard-middleware.envoy_gateway.ext_authz.gateway.create`，统一使用同一 Gateway 名称。接入已有 Gateway 时保持 `create=false`。主题通过 `authguard-middleware.theme.files` 指定 Chart 内的 CSS/静态文件，`global.authguard.themeConfigMap` 和 `themeRevision` 控制挂载与更新；默认 `files/authguard-theme/sigbot.css` 只影响 `sigbot` Application。修改不可变主题资源时需递增 `themeRevision`，主题配置仍独立于 IAM 逻辑。Authguard 2.3.7 官方 Web 提供 /auth/assets/authguard-remoteEntry.js；同一入口还提供独立个人菜单项，Host 回调拥有设置、导航和退出生命周期，菜单专属 Shadow 样式保持紧凑中英与图标呈现；
-Sigbot 通过 ESM Module Federation 懒加载并共享 React 19.3.0 单例。访问管理替换工作区主体，
-保留业务 Header；远程侧栏/页面使用 Shadow DOM 隔离，语言/主题由 Host 受控 props 同步。
-/auth/management/api/* 重写至独立 AuthZ API，/api/* 继续归 Sigbot。
-主题包使用 .authguard-root[data-application-theme='sigbot'] 与 --authguard-* 变量；
-管理凭据仅在 Host 内存保留。轮换业务 Secret 时递增 `secrets.revision`。
+独立模式使用工作台自己的设置和业务路由。需要访问受保护 API 时，设置 `sigbot.api.standalone.{tokenSecretName,tenantId,environment,principalId}`，并在 Secret 中提供 `SIGBOT_STANDALONE_TOKEN`。独立模式的 Datafeed 使用配置的本地 API 凭据。
 
-E2E 使用 `sigbot.e2e.test` 等 mock 域名、用例生成的证书和测试身份，并局部配置浏览器解析；不要求真实业务域名、宿主机 hosts 修改或预存浏览器会话。生产域名和生产凭据不写入用例。
+两种 IAM 模式均使用 `deploy/helm/sigbot/overlays` 下相应的配置文件，并填入 HTTPS issuer、Application ID 和部署环境。业务 Secret 提供 `AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY` 与 `AUTHGUARD__SDK__AUTHZ__TOKEN_PUBLIC_KEY_BASE64`。每个使用 `private_key_jwt` 的工作负载单独注册 OIDC 客户端并挂载 PKCS#8 私钥。
 
-Prometheus 通过上游 `prometheus.serverFiles.prometheus.yml.scrape_configs` 配置采集；`grafana.enabled` 提供 Controller 加九组件仪表盘。管理监听保持私网。[存储与 Bootstrap 边界](../architecture/overview_CN.md#deployment-contracts)与租户中间件分离。
+- **随应用部署 IAM。** 安装前分别初始化 AuthN、AuthZ 与存储 Secret。在 `authguard.server.authguard.backend-apps` 注册精确域名和 HTTPS 返回地址。从锁定 Chart 渲染出运行配置，补齐后通过 `--set-file authguard.server.authguard.authguard-config=PATH` 提供。设置 canonical issuer，启用重签和 `authz.policy`，并注册 S256 PKCE 客户端。同源客户端使用 Application ID 和 issuer 下精确的 `/auth/oidc/callback`。AuthZ Secret 持有重签私钥与 `AG_AUTHZ_CANONICAL_TOKEN_PUBLIC_KEY_BASE64`。Web 和 AuthN 绑定业务 TLS Gateway。通过 `authguard.server.theme.files` 与 `global.authguard.themeRevision` 挂载登录主题。
+- **使用共享 IAM。** 由 IAM 运维方注册 Application、OIDC 客户端、Policy 和 RoleBinding。在真实 Gateway 检查 issuer discovery、TLS 信任及 SecurityPolicy。复用已批准的平台路由，或在 `authguard.integration.upstreams` 配置 Web、AuthN、AuthZ 的 Service 引用、TLS 信任及所需的跨 Namespace 授权。异源部署注册 Sigbot 的精确 HTTPS `/oidc/callback`，并允许业务 Origin 调用 token endpoint。网页仅在内存持有 USER token，退出时清除令牌，并在 discovery 提供退出端点时调用它。
 
-用 `make e2e-docker` / `make e2e-k8s` 验收，并核对[带日期的证据与缺口](../development/handover.md#acceptance)；渲染成功或平台健康不表示租户 Run 或 Hosted Login 全链通过。
+业务策略通过有权限的 `PUT /api/v1/policy` 导入。Sigbot 使用 `urn:iam:default:sigbot:<tenant-uuid>:<router-relative-path>`，校验签名操作和租户。为每项操作设置精确的 HTTP 方法与路径。如果工作负载仅能访问一个 Workflow，以可信 `project_id` 约束该 Workflow UUID。员工 Profile 使用用户会话读取权限。
 
-API 模板统一放在 `templates/api/`，按 config、bootstrap、storage、workload、network、gateway 分层，YAML 文件统一以 `http-` 或 `a2a-` 开头。Web Deployment、Service、HTTPRoute 分文件；HTTP 与 A2A 使用各自的受保护路由，A2A discovery 保持公开。业务入口仅使用 Envoy Gateway/HTTPRoute，旧 `sigbot.api.ingress` 配置与 Ingress 模板已移除。
+访问管理替换工作区主体并保留业务 Header。ESM 远程模块共享 React 19.3.0，样式通过 Shadow DOM 隔离。`/auth/management/api/*` 重写至 AuthZ，`/api/*` 继续由 Sigbot 提供。管理凭据仅在 Host 内存保留。轮换业务 Secret 时递增 `secrets.revision`。
 
+E2E 使用 `sigbot.e2e.test` 等 mock 域名、用例生成的证书和测试身份，并局部配置浏览器解析。生产域名和生产凭据不写入用例。
 
-Authguard Redis 保持 Bitnami 7.0.14 Debian 11 r3 构建，固定为公开可获取的归档标签 `docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3`，Aliyun 配置也使用完整标签。原 `bitnami/redis-cluster:7.0.14` 短标签不可获取；归档镜像的后续生命周期/安全升级单独处理，本次不更换 Redis 版本或拓扑。
+Prometheus 通过上游 `prometheus.serverFiles.prometheus.yml.scrape_configs` 配置采集。`grafana.enabled` 提供 Controller 与九组件仪表盘。管理监听保持私网。[存储与 Bootstrap 边界](../architecture/overview_CN.md#deployment-contracts)与租户中间件分离。
+
+用 `make e2e-docker` / `make e2e-k8s` 验收，并核对[带日期的证据与缺口](../development/handover.md#acceptance)。
+
+API 模板统一放在 `templates/api/`，按 config、bootstrap、storage、workload、network、gateway 分层，YAML 文件统一以 `http-` 或 `a2a-` 开头。Web Deployment、Service、HTTPRoute 分文件。HTTP 与 A2A 使用各自路由，A2A discovery 保持公开。业务入口仅使用 Envoy Gateway/HTTPRoute。
+
+AuthGuard Redis 使用归档镜像 `docker.io/bitnamilegacy/redis-cluster:7.0.14-debian-11-r3`，Aliyun 配置也使用完整标签。

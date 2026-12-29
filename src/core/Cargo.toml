@@ -20,6 +20,7 @@ sigbot-utils.workspace = true
 
 # Thridparty dependencies.
 axum.workspace = true
+axum-server.workspace = true
 hyper = { workspace = true, features = ["full"] }
 tower = { workspace = true }
 tower-http = { workspace = true, features = ["trace", "auth"] }
@@ -36,6 +37,7 @@ once_cell.workspace = true
 arc-swap.workspace = true
 async-trait.workspace = true
 reqwest = { workspace = true, features = ["json"] }
+rustls.workspace = true
 anyhow.workspace = true
 dotenv.workspace = true
 thiserror.workspace = true
@@ -106,6 +108,7 @@ path = "benches/bench_main.rs"
 harness = false
 
 [dev-dependencies]
+jsonwebtoken.workspace = true
 globset.workspace = true
 percent-encoding.workspace = true
 criterion.workspace = true
@@ -125,3 +128,7 @@ path = "tests/mgmt/health_test.rs"
 [[test]]
 name = "migration"
 path = "tests/storage/migration_test.rs"
+
+[[test]]
+name = "http_server"
+path = "tests/transport/http_server_test.rs"

@@ -119,17 +119,17 @@ class RuntimeDeployment:
                 "cpus": "0.5",
                 "pids_limit": 128,
             }
-            if name == "api":
-                services[name]["networks"] = {
-                    "case": {"aliases": [self.group + "-api"]}
-                }
-                services[name]["ports"] = (
-                    [f"127.0.0.1:{self.context.config['deployment']['api_port']}:19480"]
-                    if self.context.scenario == "runtime"
-                    else []
-                )
+            for variable in (
+                "AUTHGUARD__SDK__AUTHN__PRIVATE_KEY_FILE",
+                "AUTHGUARD__SDK__AUTHN__TLS_CA_FILE",
+            ):
+                if variable in spec["environment"]:
+                    source = spec["environment"][variable]
+                    services[name]["volumes"].append(source + ":" + source + ":ro")
+            if name == specs[0]["name"]:
+                services[name]["networks"] = {"case": {"aliases": [self.group]}}
             else:
-                services[name]["network_mode"] = "service:api"
+                services[name]["network_mode"] = "service:" + specs[0]["name"]
         document = {
             "services": services,
             "networks": {
@@ -148,28 +148,24 @@ class RuntimeDeployment:
         }
 
     def prepare_kubernetes(self, specs):
-        records = {}
-        for platform, namespace, group in [
-            (True, self.kube.namespace, self.group + "-api"),
-            (False, self.kube.tenant_namespace, self.group),
-        ]:
-            selected = [
-                spec for spec in specs if (spec["command"] == "api") == platform
-            ]
-            if not selected:
-                continue
-            self.kube.ensure_namespace(namespace, self.kube.owner)
-            for spec in selected:
-                spec["environment"][
-                    "SIGBOT__SERVICES__PLATFORM__API__INTERNAL__NAMESPACE"
-                ] = self.kube.namespace
-            if not platform:
-                for spec in selected:
-                    spec["environment"][
-                        "SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT"
-                    ] = f"http://{self.group}-api.{self.kube.namespace}.svc.cluster.local:19480"
-            records.update(self.prepare_kubernetes_group(selected, namespace, group))
-        return records
+        namespace = self.kube.tenant_namespace
+        self.kube.ensure_namespace(namespace, self.kube.owner)
+        for spec in specs:
+            spec["environment"][
+                "SIGBOT__SERVICES__PLATFORM__API__INTERNAL__NAMESPACE"
+            ] = self.kube.namespace
+        return self.prepare_kubernetes_group(specs, namespace, self.group)
+
+    def gateway_address(self):
+        services = self.kube.resource("services")["items"]
+        return next(
+            service["spec"]["clusterIP"]
+            for service in services
+            if service["metadata"]
+            .get("labels", {})
+            .get("gateway.envoyproxy.io/owning-gateway-name")
+            == "sigbot-gateway"
+        )
 
     def prepare_kubernetes_group(self, specs, namespace, group):
         labels = {**self.labels(), "sigbot.io/runtime-group": group}
@@ -196,6 +192,37 @@ class RuntimeDeployment:
                 },
             }
         )
+        credentials = {}
+        gateway_ca = None
+        for spec in specs:
+            variables = spec["environment"]
+            if "AUTHGUARD__SDK__AUTHN__PRIVATE_KEY_FILE" in variables:
+                credentials["workload.pem"] = Path(
+                    variables["AUTHGUARD__SDK__AUTHN__PRIVATE_KEY_FILE"]
+                ).read_text()
+                gateway_ca = Path(
+                    variables["AUTHGUARD__SDK__AUTHN__TLS_CA_FILE"]
+                ).read_text()
+                variables[
+                    "AUTHGUARD__SDK__AUTHN__PRIVATE_KEY_FILE"
+                ] = "/run/e2e/credentials/workload.pem"
+                variables[
+                    "AUTHGUARD__SDK__AUTHN__TLS_CA_FILE"
+                ] = "/run/e2e/config/gateway-ca.crt"
+        if gateway_ca:
+            self.kube.command(
+                self.kube.kubectl()
+                + [
+                    "-n",
+                    namespace,
+                    "patch",
+                    "configmap",
+                    group,
+                    "--type=merge",
+                    "-p",
+                    json.dumps({"data": {"gateway-ca.crt": gateway_ca}}),
+                ]
+            )
         self.kube.apply(
             {
                 "apiVersion": "v1",
@@ -207,9 +234,12 @@ class RuntimeDeployment:
                 },
                 "type": "Opaque",
                 "stringData": {
-                    spec["name"] + "__" + key: value
-                    for spec in specs
-                    for key, value in spec["environment"].items()
+                    **credentials,
+                    **{
+                        spec["name"] + "__" + key: value
+                        for spec in specs
+                        for key, value in spec["environment"].items()
+                    },
                 },
             }
         )
@@ -249,6 +279,17 @@ class RuntimeDeployment:
                             "readOnly": True,
                         },
                         {"name": "data", "mountPath": str(self.data_directory)},
+                        *(
+                            [
+                                {
+                                    "name": "credentials",
+                                    "mountPath": "/run/e2e/credentials",
+                                    "readOnly": True,
+                                }
+                            ]
+                            if spec["command"] == "datafeed"
+                            else []
+                        ),
                     ],
                     "securityContext": {
                         "runAsNonRoot": True,
@@ -279,11 +320,35 @@ class RuntimeDeployment:
                     "automountServiceAccountToken": False,
                     "securityContext": {"fsGroup": 1000},
                     "restartPolicy": "Always",
+                    "hostAliases": [
+                        {
+                            "ip": self.gateway_address(),
+                            "hostnames": [
+                                self.context.config["deployment"]["authguard"]["domain"]
+                            ],
+                        }
+                    ],
                     "containers": containers,
                     "volumes": [
                         {"name": "configuration", "configMap": {"name": group}},
                         {"name": "control", "emptyDir": {}},
                         {"name": "data", "emptyDir": {}},
+                        *(
+                            [
+                                {
+                                    "name": "credentials",
+                                    "secret": {
+                                        "secretName": group,
+                                        "items": [
+                                            {"key": key, "path": key}
+                                            for key in credentials
+                                        ],
+                                    },
+                                }
+                            ]
+                            if credentials
+                            else []
+                        ),
                     ],
                 },
             }
@@ -300,13 +365,6 @@ class RuntimeDeployment:
                 "spec": {
                     "selector": labels,
                     "ports": [
-                        *(
-                            [
-                                {"name": "http", "port": 19480, "targetPort": 19480},
-                            ]
-                            if any(spec["command"] == "api" for spec in specs)
-                            else []
-                        ),
                         *[
                             {
                                 "name": "mgmt" + str(index),

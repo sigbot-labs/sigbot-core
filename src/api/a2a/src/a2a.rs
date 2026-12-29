@@ -9,7 +9,7 @@ use anyhow::{ensure, Context, Result};
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::{OriginalUri, Request, State};
-use axum::http::{header::AUTHORIZATION, HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
@@ -17,6 +17,7 @@ use common_context::IProvider;
 use serde_json::json;
 use sigbot_core::config::config::{A2AProperties, AgentConfig, OAuthDiscoveryProperties};
 use sigbot_core::context::{authguard::AuthguardProvider, state::SigbotState};
+use sigbot_core::transport::http_server::HttpServer;
 use std::{collections::HashMap, sync::Arc};
 use tokio::{
     net::TcpListener,
@@ -38,14 +39,19 @@ pub struct ResourceA2aApi {
 }
 struct A2aProcess {
     stop: oneshot::Sender<()>,
-    task: JoinHandle<std::io::Result<()>>,
+    task: JoinHandle<Result<()>>,
 }
 
 impl ResourceA2aApi {
     pub fn new(config: A2AProperties, state: SigbotState) -> Self {
         Self {
             config,
-            oauth: state.config.authguard.oauth.clone(),
+            oauth: state
+                .config
+                .authguard
+                .oauth
+                .clone()
+                .filter(|_| state.config.authguard.enabled),
             authguard: state.authguard.clone(),
             state: Arc::new(state),
             process: Mutex::new(None),
@@ -146,19 +152,7 @@ impl ResourceA2aApi {
             // Authguard URNs require non-empty segments; both RPC routes share one canonical resource.
             .trim_end_matches('/')
             .to_owned();
-        let mut identity = authguard.authenticate(request.headers(), request.method(), &path).await;
-        if identity.is_err() {
-            if let Some(token) = request
-                .headers()
-                .get(AUTHORIZATION)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.split_once(' '))
-                .filter(|(kind, _)| kind.eq_ignore_ascii_case("Bearer"))
-                .map(|(_, token)| token.trim())
-            {
-                identity = authguard.authenticate_bearer(token, request.method(), &path).await;
-            }
-        }
+        let identity = authguard.authenticate(request.headers(), request.method(), &path).await;
         let identity = match identity {
             Ok(identity) => identity,
             Err(_) => {
@@ -185,8 +179,11 @@ impl ResourceA2aApi {
     }
     async fn start(&self) -> Result<()> {
         ensure!(self.config.enabled, "A2A API is disabled");
-        ensure!(self.config.auth_enabled, "A2A API requires Authguard");
-        ensure!(self.authguard.is_configured(), "Authguard verifier is unavailable");
+        ensure!(self.config.auth_enabled, "A2A API requires authentication");
+        ensure!(
+            !self.state.config.authguard.enabled || self.authguard.is_configured(),
+            "IAM integration requires a configured AuthGuard verifier"
+        );
         let router = self.build_router()?;
         let mut process = self.process.lock().await;
         ensure!(process.is_none(), "A2A API is already running");
@@ -194,12 +191,12 @@ impl ResourceA2aApi {
             .await
             .context("failed to bind A2A API")?;
         let (stop, stopped) = oneshot::channel();
+        let tls = self.state.config.server.tls.clone();
         let task = tokio::spawn(async move {
-            axum::serve(listener, router)
-                .with_graceful_shutdown(async move {
-                    let _ = stopped.await;
-                })
-                .await
+            HttpServer::serve(listener, router, tls.as_ref(), async move {
+                let _ = stopped.await;
+            })
+            .await
         });
         *process = Some(A2aProcess { stop, task });
         Ok(())

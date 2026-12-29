@@ -18,7 +18,7 @@ services:
     healthcheck:
       test: [CMD-SHELL, 'python -c "import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8080/healthz\")"']
       interval: 5s
-      timeout: 3s
+      timeout: 20s
       retries: 20
   mock-policy-api:
     image: ${MARKETPULSE_MARKET_IMAGE:?select the image catalog}

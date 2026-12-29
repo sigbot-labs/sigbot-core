@@ -159,6 +159,7 @@ class ProductServices:
                         )
                 variables[key] = value
         hosts = [
+            self.context.config["deployment"]["authguard"]["domain"],
             "mock-market-api",
             "mock-policy-api",
             "localhost",
@@ -206,9 +207,8 @@ class ProductServices:
                 "component", {}
             )
             components["messager"] = messager
-            if command != "api":
-                defaults = components.get(command) or {}
-                components[command] = {**defaults, **component}
+            defaults = components.get(command) or {}
+            components[command] = {**defaults, **component}
             path = self.manifest.parent / (name + ".yaml")
             path.write_text(yaml.safe_dump(configuration))
             path.chmod(0o600)
@@ -256,16 +256,6 @@ class ProductServices:
             os.environ[self.context.config["workflow"]["run_id_env"]] = (
                 self.configuration.run_id
             )
-            if (
-                self.context.deployer == "kubernetes"
-                and self.context.scenario == "runtime"
-            ):
-                self.deployment.kube.port_forward(
-                    self.deployment.group + "-api",
-                    self.context.config["deployment"]["api_port"],
-                    19480,
-                    self.context.root / ".runtime/kube-forwards.json",
-                )
             return {
                 "run_id": self.configuration.run_id,
                 "processes": records,

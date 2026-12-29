@@ -2,6 +2,7 @@
 {{- define "sigbot.apiRouteSpec" -}}
 parentRefs:
   - name: {{ .Values.sigbot.api.gateway.name }}
+    sectionName: https
     {{- with .Values.sigbot.api.gateway.namespace }}
     namespace: {{ . }}
     {{- end }}

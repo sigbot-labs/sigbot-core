@@ -3,6 +3,7 @@ services:
     image: ${MARKETPULSE_IDENTITY_IMAGE:?select identity directory fixture}
     environment:
       MARKETPULSE_MOCK_TOKEN: ${MARKETPULSE_MOCK_TOKEN:?initialize fixture credentials}
+    volumes: ['${MARKETPULSE_AUTHGUARD_DIRECTORY}/identity:/etc/identity/tls:ro']
     mem_limit: 64m
     cpus: '0.2'
     read_only: true
@@ -10,7 +11,7 @@ services:
     security_opt: ['no-new-privileges:true']
     platform: linux/amd64
     healthcheck:
-      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8080/healthz")']
+      test: [CMD, python, -c, 'import ssl, urllib.request; urllib.request.urlopen("https://mock-identity-api:8080/healthz", context=ssl.create_default_context(cafile="/etc/identity/tls/ca.crt"))']
       interval: 5s
-      timeout: 3s
+      timeout: 20s
       retries: 20

@@ -13,7 +13,7 @@ The Kubernetes case explicitly installs an independent Authguard middleware rele
 The single `web` journey uses one fresh browser session through the HTTPS Gateway.
 It checks actual Overview counts, persisted prices/news, connections, workflow events,
 notification receipts, workers, five-node configuration persistence, start/stop requests
-and mode mismatch rejection. Authguard 2.3.7 Access Management loads as an ESM Module Federation remote through
+and mode mismatch rejection. AuthGuard 6.2.0 Access Management loads as an ESM Module Federation remote through
 the same Envoy origin. Its Shadow DOM and MemoryRouter own the management body;
 Sigbot retains its header and workspace state. Sidebar/profile entries use one route.
 Paper/Live, ZH/EN, light/dark, Access Management and management credentials share the
@@ -36,7 +36,7 @@ make e2e-k8s E2E_ARGS='--reuse-build' E2E_TIMEOUT=360
 make e2e E2E_ARGS='--reuse-environment --reuse-build --rounds 2'
 ```
 
-`make e2e` runs Docker then Kubernetes. `deploy/sigbot/config/matrix.json` selects 12 vertical scenario groups for each deployment backend, preserving the original assertions inside their business scenarios. Direct `runner.py` supports repeated/comma-separated `--scenario`, rounds, deployer, timeout, deploy, build reuse and cleanup. For a focused run:
+`make e2e` runs Docker then Kubernetes. `deploy/sigbot/config/matrix.json` selects 13 scenario groups for each backend, including the Redis recovery verifier within `recovery-replay`. Direct `runner.py` supports repeated/comma-separated `--scenario`, rounds, deployer, timeout, deploy, build reuse and cleanup. For a focused run:
 
 ```bash
 cd use-cases/marketpulse-autonomy-quantification
@@ -119,7 +119,7 @@ The platform API/Controller use the root production Compose services or the link
 
 Before `--reuse-build`, prepare both official images with `make build-image` and boundary images with `make case-images`, plus the selected integration binaries with `make build-rust CARGO_ARGS=--all-targets`. A metadata-only run (`--scenario infrastructure --render-only`) neither deploys middleware nor needs its credentials. Kubernetes uses separate loopback forwarding ports (Docker port + 10000), and its own middleware/Secret namespace; it does not borrow Docker middleware. Kafka exposes separate internal and host-verifier listeners. Full live results must be read from the corresponding new reports, not inferred from historical runs.
 
-On ARM engines running the mandated amd64 broker image, the case sets Erlang `+JMsingle true` (OTP issue #10355) and a bounded 1 GiB broker memory limit. Native amd64 engines retain the normal JIT mapping. A normal deployment recreates only resources owned by this case; `--reuse-environment` verifies ownership before connecting to the case database. Build/image transfers use `--build-timeout` independently from scenario `--timeout`.
+On ARM engines running the amd64 EMQX image, the case sets Erlang `+JMsingle true` (OTP issue #10355) and a bounded 1 GiB broker memory limit. To run EMQX or Kafka natively on ARM, set `EMQX_PLATFORM` or `KAFKA_PLATFORM` to `linux/arm64` and point the corresponding `EMQX_IMAGE` or `KAFKA_IMAGE` to the verified official arm64 image. A normal deployment recreates only resources owned by this case. With `--reuse-environment`, the case verifies ownership before connecting to the database. Build/image transfers use `--build-timeout` independently from scenario `--timeout`.
 
 See the [dated acceptance evidence](../../docs/development/handover.md#acceptance) for complete matrix results, image identity and browser screenshots. Focused runs and historical results apply only to their recorded source and scenario scope.
 
@@ -134,7 +134,7 @@ TimescaleDB acceptance uses the Kubernetes API TLS tunnel. The case permits pass
 
 The profile dropdown composes the released LanguageMenuItem, ThemeMenuItem, AccessManagementMenuItem, ApiTokenMenuItem and SignOutMenuItem. Sigbot owns the dropdown, Paper/Live confirmation, navigation and session cleanup. Menu/page imports remain lazy until first activation; controlled callbacks synchronize preferences. A small menu-only shadow stylesheet retains the requested Chinese/English subset and icon themes without copying upstream controls.
 
-The chart and official AuthN/AuthZ/Web images are pinned to 2.3.7. The remote entry is
+The chart and official AuthN/AuthZ/Web images are pinned to 4.0.2. The remote entry is
 /auth/assets/authguard-remoteEntry.js; management calls use /auth/management/api/*,
 leaving /api/* owned by Sigbot. Host React and React DOM use the remote-compatible
 19.3.0 singleton, with @module-federation/vite 1.25.0 and loaded-first sharing.
@@ -143,4 +143,4 @@ The profile menu is 240px wide, uses identical 中文 | EN labels in either loca
 and exposes icon-only Light/Dark controls with accessible names.
 Federation checks remain inside runner.py --scenario web and its timestamped report.
 
-The business chart vendors `authguard-charts` as the opt-in `authguard-middleware` dependency. The Kubernetes case owns separate `sigbot-authguard` and `sigbot` Helm releases; ordinary Sigbot upgrades keep `authguard-middleware.enabled=false`. User access uses Authorization Code + S256 PKCE. The explicit mock identity directory supplies a distinct WORKLOAD candidate per workflow; real Authguard materializes its UUID v7 identity, applies grants and issues workload tokens through `private_key_jwt` using the pinned Python SDK AuthguardAuthnClient.for_workload_identity() factory. Its generated private key stays in the owner-only case runtime. Browser and workload tokens both come from `/auth/oidc/token`; no legacy password grant is used.
+The business Chart vendors AuthGuard under `authguard.server`. The Kubernetes case gives the server and business workloads separate `sigbot-authguard` and `sigbot` releases. The business release enables `authguard.integration.enabled` against the case-owned IAM release. Local users activate an administrator invitation with mandatory TOTP, then use Authorization Code + S256 PKCE; public registration, SMTP and Turnstile remain disabled in the independent fixture. The explicit mock identity directory supplies a distinct WORKLOAD candidate per workflow; real Authguard materializes its UUID v7 identity, applies grants and issues workload tokens through `private_key_jwt` using the pinned Python SDK AuthguardAuthnClient.from_env().for_workload_identity() factory. Its generated private key stays in the owner-only case runtime and is mounted only into Datafeed workloads. The official Rust SDK refreshes tokens and routes internal HTTPS/WSS requests through the same protected Gateway; the existing platform API owns ingestion and relay. Browser and workload tokens both come from `/auth/oidc/token`; no legacy password grant is used.

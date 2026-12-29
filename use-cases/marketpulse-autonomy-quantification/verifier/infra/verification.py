@@ -88,7 +88,7 @@ class DeploymentVerifier:
                         "aliyuncs.com/" in value
                     ), f"foreign image in CN matrix: {key}"
             values = self.catalog(source, overrides={}).helm_values()
-            values["authguard-middleware"]["enabled"] = True
+            values["authguard"]["server"]["enabled"] = True
             rendered = self.command(
                 [
                     "helm",
@@ -143,15 +143,32 @@ class DeploymentVerifier:
             create=True,
             name="sigbot-route-check",
             className="sigbot-route-check",
+            tlsSecretName="sigbot-route-check-tls",
+            publicOrigin="https://"
+            + self.context.config["deployment"]["authguard"]["domain"],
             hostnames=[self.context.config["deployment"]["authguard"]["domain"]],
         )
-        baseline.setdefault("authguard-middleware", {}).setdefault(
-            "envoy_gateway", {}
-        ).setdefault("ext_authz", {}).setdefault("gateway", {})["create"] = False
+        baseline.setdefault("global", {})["pki"] = {
+            "issuerRef": {"name": "sigbot-route-check-ca", "kind": "Issuer"}
+        }
+        baseline["authguard"]["server"].setdefault("envoy_gateway", {}).setdefault(
+            "ext_authz", {}
+        ).setdefault("gateway", {})["create"] = False
+        baseline["authguard"]["integration"] = {
+            "enabled": True,
+            "issuer": gateway["publicOrigin"],
+            "environment": "e2e",
+        }
         checked = []
-        for http, a2a in ((True, True), (True, False), (False, True)):
+        for http, a2a, create in (
+            (True, True, True),
+            (True, False, True),
+            (False, True, True),
+            (True, True, False),
+        ):
             values = copy.deepcopy(baseline)
             api = values["sigbot"]["api"]
+            api["gateway"]["create"] = create
             api["enabled"] = http
             api.setdefault("protocols", {}).setdefault("a2a", {})["enabled"] = a2a
             rendered = self.command(
@@ -179,11 +196,12 @@ class DeploymentVerifier:
                 if not enabled:
                     continue
                 route = routes[name]
+                assert route["spec"]["parentRefs"][0]["sectionName"] == "https"
                 assert [
                     match["path"]["value"]
                     for rule in route["spec"]["rules"]
                     for match in rule["matches"]
-                ] == [path]
+                ] == ([path, "/internal/"] if name == "sigbot-api" else [path])
                 protected = (
                     route["metadata"].get("labels", {}).get("authguard.io/protected")
                 )
@@ -271,7 +289,7 @@ class DeploymentVerifier:
         import yaml
 
         values = self.catalog("global", overrides={}).helm_values()
-        values["authguard-middleware"]["enabled"] = False
+        values["authguard"]["server"]["enabled"] = False
         middleware = values.setdefault("middleware", {})
         for name in ("postgres", "redis", "emqx", "minio", "jaeger", "prometheus"):
             middleware.setdefault(name, {})["enabled"] = False
@@ -336,6 +354,8 @@ class DeploymentVerifier:
         from pathlib import Path
         from util.docker import E2EDockerDeployer
 
+        from verifier.infra.authguard import AuthguardDeployment
+
         images = E2EImagesDefinitions.environment("global", overrides={})
         with tempfile.TemporaryDirectory(
             prefix="sigbot-compose-contract-"
@@ -368,8 +388,8 @@ class DeploymentVerifier:
                 "MARKETPULSE_MINIO_SECRET_KEY": "render-only",
                 "SIGBOT_ENV_FILE": str(env_file),
                 "MARKETPULSE_PLATFORM_ENV": str(env_file),
-                "MARKETPULSE_AUTHGUARD_ENV": str(env_file),
                 "MARKETPULSE_AUTHGUARD_DIRECTORY": temporary,
+                "MARKETPULSE_IAM_ISSUER": AuthguardDeployment.origin(self.context),
                 "MARKETPULSE_AUTHGUARD_THEME_DIRECTORY": str(
                     self.repository / "deploy/helm/sigbot/files/authguard-theme"
                 ),

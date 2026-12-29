@@ -55,7 +55,9 @@ class GroupConfiguration(RuntimeConfiguration):
             account_id=self.accounts[index],
             execution_group_coordinator_ids=[6],
         )
-        config["exchange"]["endpoint"] = "http://127.0.0.1:18486"
+        config["exchange"].update(
+            endpoint="http://127.0.0.1:18486", timeout_seconds=45
+        )
         argument["properties"] = {
             **self.base(config["node_id"]),
             "runtime_config": json.dumps(config),
@@ -91,15 +93,16 @@ class GroupConfiguration(RuntimeConfiguration):
         return argument
 
     def services(self):
+        market = self.datafeed("binance", 3)
+        market["datafeed_config"]["properties"]["poll_interval_ms"] = "15000"
         return [
-            ("api", "api", {"messager_config": self.messager("api")}),
             ("backtest", "backtest", self.backtest()),
             ("wallet-first", "wallet", self.wallet_node(0)),
             ("wallet-second", "wallet", self.wallet_node(1)),
             ("order-first", "order", self.order_node(0)),
             ("order-second", "order", self.order_node(1)),
             ("strategy", "strategy", self.strategy()),
-            ("binance", "datafeed", self.datafeed("binance", 3)),
+            ("binance", "datafeed", market),
         ]
 
 
@@ -144,10 +147,7 @@ class GroupServices(ProductServices):
 class GroupFixture:
     @staticmethod
     def prepare(context):
-        scope = {
-            **context.config["scope"],
-            "env": f"group-marketpulse-{context.run_id}-{context.round_number}",
-        }
+        scope = context.config["scope"]
         run_id = E2EOtherDefinitions.generate()
         with psycopg.connect(context.secret("database_url_env")) as connection:
             workflow = E2EOtherDefinitions.generate()
@@ -177,7 +177,6 @@ class GroupFixture:
             context,
             config={
                 **context.config,
-                "scope": scope,
                 "workflow_id": workflow,
                 "account_id": accounts[0],
                 "wallet_id": wallets[0],

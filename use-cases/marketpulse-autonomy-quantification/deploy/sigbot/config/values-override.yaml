@@ -1,65 +1,71 @@
 fullnameOverride: sigbot
-authguard-middleware:
-  enabled: false
-  fullnameOverride: sigbot-authguard
-  envoy_gateway:
-    enabled: true
-    deployment:
-      replicas: 1
-      resources:
-        requests:
-          cpu: 50m
-          memory: 64Mi
-        limits:
-          cpu: 500m
-          memory: 256Mi
-    ext_authz:
+authguard:
+  server:
+    enabled: false
+    fullnameOverride: sigbot-authguard
+    envoy_gateway:
       enabled: true
-      gateway:
-        create: false
-      authnRoute:
+      deployment:
+        replicas: 1
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+      ext_authz:
         enabled: true
-  authguard:
-    authn:
-      replicaCount: 1
-      disruptionBudget:
-        enabled: false
-    authz:
-      disruptionBudget:
-        enabled: false
-    web:
-      replicaCount: 1
-      route:
-        enabled: true
-  redis_cluster:
-    fullnameOverride: sigbot-redis-cluster
-    cluster:
-      nodes: 3
-      replicas: 0
-    redis:
-      resources:
-        requests:
-          cpu: 25m
-          memory: 32Mi
-        limits:
-          cpu: 300m
-          memory: 128Mi
-  postgresql:
-    fullnameOverride: sigbot-postgresql
-    primary:
-      persistence:
-        enabled: false
-      resources:
-        requests:
-          cpu: 25m
-          memory: 64Mi
-        limits:
-          cpu: 500m
-          memory: 256Mi
-      livenessProbe:
-        timeoutSeconds: 30
-      readinessProbe:
-        timeoutSeconds: 30
+        gateway:
+          create: false
+        authnRoute:
+          enabled: true
+    authguard:
+      authn:
+        replicaCount: 1
+        disruptionBudget:
+          enabled: false
+      authz:
+        disruptionBudget:
+          enabled: false
+      web:
+        replicaCount: 1
+        route:
+          enabled: true
+    redis_cluster:
+      fullnameOverride: sigbot-redis-cluster
+      cluster:
+        nodes: 3
+        replicas: 0
+      redis:
+        # Bound container exec overhead on shared development nodes.
+        readinessProbe:
+          periodSeconds: 30
+        livenessProbe:
+          periodSeconds: 30
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 300m
+            memory: 128Mi
+    postgresql:
+      fullnameOverride: sigbot-postgresql
+      primary:
+        persistence:
+          enabled: false
+        resources:
+          requests:
+            cpu: 25m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        livenessProbe:
+          timeoutSeconds: 30
+        readinessProbe:
+          timeoutSeconds: 30
 global:
   systemNamespace: e2e-sigbot-system
 middleware:
@@ -131,6 +137,10 @@ redis:
     enabled: true
     size: 128Mi
   redis:
+    readinessProbe:
+      periodSeconds: 30
+    livenessProbe:
+      periodSeconds: 30
     resources:
       requests:
         cpu: 25m
@@ -204,6 +214,19 @@ timescaledb:
       - hostssl   all             all                all                md5
 etcd:
   replicaCount: 1
+  customStartupProbe:
+    exec:
+      command:
+      - bash
+      - -ec
+      - |
+        set -o pipefail
+        ETCDCTL_USER="root:$(cat "$ETCD_ROOT_PASSWORD_FILE")" \
+          etcdctl --endpoints=http://127.0.0.1:2379 --dial-timeout=1s --command-timeout=3s auth status \
+          | grep -q 'Authentication Status: true'
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 18
   persistence:
     enabled: false
   resources:

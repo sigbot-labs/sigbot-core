@@ -1,0 +1,58 @@
+{{- if .Values.sigbot.api.gateway.enabled }}
+{{- $root := . }}
+{{- $fullname := include "sigbot.fullname" . }}
+{{- $certificates := dict }}
+{{- if .Values.sigbot.api.enabled }}
+{{- $_ := set $certificates "server" (dict "port" .Values.sigbot.api.service.port) }}
+{{- end }}
+{{- if .Values.sigbot.web.enabled }}
+{{- $_ := set $certificates "web" (dict "port" 8080) }}
+{{- end }}
+{{- if .Values.sigbot.api.protocols.a2a.enabled }}
+{{- $_ := set $certificates "a2a" (dict "port" .Values.sigbot.api.protocols.a2a.port) }}
+{{- end }}
+{{- range $component, $spec := $certificates }}
+{{- $service := printf "%s-%s" $fullname $component }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $service }}-tls
+  labels:
+    {{- include "sigbot.labels" $root | nindent 4 }}
+spec:
+  secretName: {{ $service }}-tls
+  dnsNames: [{{ $service | quote }}, {{ printf "%s.%s.svc" $service $root.Release.Namespace | quote }}]
+  privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
+  issuerRef:
+    {{- toYaml (required "global.pki.issuerRef is required for verified business TLS" $root.Values.global.pki.issuerRef) | nindent 4 }}
+---
+apiVersion: gateway.networking.k8s.io/v1alpha3
+kind: BackendTLSPolicy
+metadata:
+  name: {{ $service }}
+  labels:
+    {{- include "sigbot.labels" $root | nindent 4 }}
+spec:
+  targetRefs: [{group: "", kind: Service, name: {{ $service }}}]
+  validation:
+    hostname: {{ printf "%s.%s.svc" $service $root.Release.Namespace | quote }}
+    caCertificateRefs: [{group: "", kind: Secret, name: {{ $service }}-tls}]
+{{- end }}
+{{- if .Values.sigbot.api.gateway.create }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ required "sigbot.api.gateway.tlsSecretName is required" .Values.sigbot.api.gateway.tlsSecretName }}
+  labels:
+    {{- include "sigbot.labels" . | nindent 4 }}
+spec:
+  secretName: {{ .Values.sigbot.api.gateway.tlsSecretName }}
+  dnsNames:
+    {{- toYaml .Values.sigbot.api.gateway.hostnames | nindent 4 }}
+  privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
+  issuerRef:
+    {{- toYaml .Values.global.pki.issuerRef | nindent 4 }}
+{{- end }}
+{{- end }}

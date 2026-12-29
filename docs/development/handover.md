@@ -6,6 +6,35 @@
 
 <a id="acceptance"></a>
 
+## 2026-12-29：Authguard 6.2.0 与三种部署模式
+
+按 `authguard-integrator` 契约固定官方 Chart/镜像 **6.2.0**，Rust/Python SDK 对应发布提交 `5d10a4a97fd90ace4bd940ca8cca246f331a0f25`。官方 OCI digest 为 `sha256:ae024157f2d83e2f118c055cea06d8631ad072d1989e11d9fcea06d28758d5aa`，Chart 归档 SHA-256 为 `379737daa03052d113444ca3d522587f3b33c06589fc29d377ab687b92553351`，已与重新拉取的官方归档逐字节比较一致。
+
+模板为空的 `deploy/helm/authguard-server` wrapper 将上游映射到 `authguard.server`。base values 的 server/integration 两个开关均关闭；bundled/shared overlays 使用同一套 OIDC、SDK 和动态 Module Federation 接线。运营方的未知 issuer、hosts、信任和 Secret 引用保持为空，不作为通用模板的真实部署值。工作负载使用官方 `private_key_jwt` 与内存缓存；关闭集成时保留独立工作台设置和本地凭据登录，不初始化 IAM SDK 或加载 remote。
+
+本轮三种模式的官方技能校验、Web 类型检查/构建、21 项 CI 辅助测试、Clippy correctness gate 和 Rust 全工作区测试通过：**231 PASS、64 ignored**。Standalone 前端检查 **6 PASS、3 项 IAM 专用检查跳过**；新增后端回归覆盖无 IAM 上下文的本地登录、环境范围及伪造租户头拒绝。
+
+[Docker 默认完整矩阵](../../use-cases/marketpulse-autonomy-quantification/reports/20261229052721/summary.md) **13/13 PASS、38 张真实截图**，包含 OIDC、WORKLOAD SDK、业务、遥测、Redis 改址、补偿/两轮回放及 IAM/Employee Profile。使用仓库正式 Dockerfile 构建的 `authguard-6.2.0-verified` 产物；运行时 manifest 为 `sha256:d2da27dccbac6061d4257cbcd3f84e650dd106b5213707891285ece88d32af5c`，二进制 SHA-256 为 `6dc7f7ef522dac56d8affa013a35408b0d4ccfff2ee9d6cfed10515ae5ab3590`。
+
+产品浏览器发现 Node HTTP 客户端不使用 Chromium 的 mock 域名映射，已改为浏览器内读取 runtime-config；Standalone 从首次导航前记录请求。[产品浏览器复验](../../use-cases/marketpulse-autonomy-quantification/reports/20261229061215/acceptance.md) **8 PASS、1 项 Standalone 检查跳过**；Standalone 前端另 **6 PASS、3 项 IAM 检查跳过**。Standalone 前端使用无后端的 preview，不能据此声称完整部署通过。
+
+Kubernetes 首轮在共享节点争用下部署超时；仅将用例中两套 Redis 的持续探针周期从 5 秒调至 30 秒，保留原健康命令、凭据和启动探针。[调整后渲染](../../use-cases/marketpulse-autonomy-quantification/reports/20261229063528/summary.md)通过。随后冷部署成功，WORKLOAD 注册后的真实滚动更新暴露 verifier 将 port-forward 就绪等待固定封顶 30 秒的问题；已删除该上限，统一使用 CLI timeout。[原始失败证据](../../use-cases/marketpulse-autonomy-quantification/reports/20261229063859/infrastructure/round-1.json)保留，完整新轮次结果另行记录。
+
+另一轮冷部署复现 Bitnami etcd 初始化未完成认证配置、原健康检查却仍通过，Controller 按原认证要求拒绝连接。用例增加原生 `etcdctl auth status` 启动探针，要求认证已启用；失败由 Kubernetes 自动重启容器，不修改发现客户端或关闭认证。[真实未认证实例的负向验证](../../use-cases/marketpulse-autonomy-quantification/reports/20261229070825/integration/etcd-auth-startup-negative.json)和[部署渲染](../../use-cases/marketpulse-autonomy-quantification/reports/20261229072304/summary.md)均通过。
+
+后续冷部署中该认证探针正向通过；真实 Controller 发现、Workflow 配置与行情检查通过。Worker 生命周期暴露 API TLS 后端的 WebSocket relay GET 被重置为 503，而相同身份的 POST 返回 200：API Service 补齐 `kubernetes.io/wss`（明文模式为 `kubernetes.io/ws`），按 [Envoy Gateway 1.9 标准协议声明](https://gateway.envoyproxy.io/news/releases/notes/v1.9.0/)选择 HTTP/1.1 WebSocket 上游，保留 TLS/认证，不修改业务镜像或引入协议回退逻辑。修正后的三种模式再次通过技能校验。
+
+Verifier 另在原副本数断言前复用原生 rollout 就绪等待，避免节点探针短暂抖动时抢读状态。OIDC client 配置更新使用 Helm `--no-hooks`；首次安装仍完整执行钩子，配置更新前仍检查证书准备。原失败与后续修正验证分轮保留，不将多个局部 PASS 拼为一次完整矩阵。
+
+三种模式的渲染均通过；bundled Helm 的独立 live 验收与运营方共享 IAM onboarding 尚未完成。用例使用自建 IAM、mock 域名和生成的身份，无需生产域名或已有会话。独立 Tenant API/九组件数据库路径迁移的未完成边界见[实施方案](tenant-api-runtime-plan.md)。
+
+## 2026-12-13：Authguard 4.0.2 升级
+
+Authguard Chart 与官方 AuthN/AuthZ/Web 镜像升级到 **4.0.2**，`authguard-middleware` 别名保持 `enabled=false` 的独立中间件发布边界。Chart OCI digest 为 `sha256:e0e27b2c04c2572329a55718782f7752dac4b3a7d1dab87138a3f28972bf3e4d`，归档由 `helm pull oci://ghcr.io/wl4g/authguard-charts --version 4.0.2` 生成，Chart.lock 由原生 `helm dependency update` 更新。
+
+E2E 运行时配置迁移两处结构变更：`authn.standalone.oidc` 更名为 `oidc_server`；`account_linking` 由 `strategy`/`authoritative_providers` 收敛为显式链接的 `support_providers`（默认空，E2E 仅用 standalone 密码 + 原生 OIDC，无需外链）。UI 侧 Module Federation 契约、独立菜单项、7 语言与 Shadow DOM 边界在 2.4.0 已对齐，本轮沿用。工作负载身份继续使用 OIDC client_credentials + private_key_jwt，机器 JWT 默认 600s、提前续约。
+
+验收范围与结果以本轮 Docker/Kubernetes 完整矩阵报告为准；远端 CI、合并与发布状态以 PR 检查与 Release 产物为准。
 
 ## 2026-12-05：Authguard 2.3.7 与协议 SDK 工厂
 

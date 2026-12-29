@@ -1,0 +1,12 @@
+{{- $iam := .Values.authguard.integration -}}
+{{- if $iam.enabled -}}
+{{- if not (regexMatch "^https://[a-z0-9][a-z0-9.-]*(:[0-9]+)?$" $iam.issuer) -}}
+{{- fail "authguard.integration.issuer must be an HTTPS origin" -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9-]*[a-z0-9]$" $iam.applicationId) -}}
+{{- fail "authguard.integration.applicationId must be a lower-case application identifier" -}}
+{{- end -}}
+{{- if not .Values.sigbot.api.gateway.enabled -}}
+{{- fail "authguard.integration.enabled requires sigbot.api.gateway.enabled" -}}
+{{- end -}}
+{{- end -}}

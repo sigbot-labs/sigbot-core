@@ -5,12 +5,15 @@ metadata:
   name: {{ include "sigbot.fullname" . }}-api
   labels:
     {{- include "sigbot.labels" . | nindent 4 }}
+    {{- if .Values.authguard.integration.enabled }}
     authguard.io/protected: "true"
+    {{- end }}
 spec:
   {{- include "sigbot.apiRouteSpec" . | nindent 2 }}
   rules:
     - matches:
         - path: {type: PathPrefix, value: /api/}
+        - path: {type: PathPrefix, value: /internal/}
       backendRefs:
         - name: {{ include "sigbot.fullname" . }}-server
           port: {{ .Values.sigbot.api.service.port }}

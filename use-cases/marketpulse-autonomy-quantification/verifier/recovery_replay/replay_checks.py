@@ -157,7 +157,6 @@ class ReplayConfiguration(RuntimeConfiguration):
             query_only="true", clock_mode="virtual"
         )
         return [
-            ("api", "api", {"messager_config": self.messager("api")}),
             ("wallet", "wallet", self.wallet()),
             ("order", "order", self.order()),
             ("strategy", "strategy", self.strategy()),
@@ -202,9 +201,16 @@ class ReplayFixture:
             if history is None:
                 source = connection.execute(
                     "SELECT run_id::text,workflow_id::text FROM wf_run r WHERE env=%s AND tenant_id=%s "
-                    "AND (%s::text IS NULL OR run_id=%s) AND EXISTS(SELECT 1 FROM order_info o WHERE o.run_id=r.run_id AND state='filled') "
+                    "AND ((%s::text IS NULL AND workflow_id=%s) OR run_id=%s) "
+                    "AND EXISTS(SELECT 1 FROM order_info o WHERE o.run_id=r.run_id AND state='filled') "
                     "ORDER BY started_at DESC LIMIT 1",
-                    (scope["env"], scope["tenant_id"], requested_run, requested_run),
+                    (
+                        scope["env"],
+                        scope["tenant_id"],
+                        requested_run,
+                        context.config["workflow_id"],
+                        requested_run,
+                    ),
                 ).fetchone()
                 if not source:
                     raise RuntimeError(
@@ -240,10 +246,6 @@ class ReplayFixture:
                 raise RuntimeError(
                     "fixed replay history belongs to a different source scope"
                 )
-            target_scope = {
-                **scope,
-                "env": f"replay-marketpulse-{context.run_id}-{context.round_number}-{pass_number}",
-            }
             workflow = E2EOtherDefinitions.generate()
             workflow = connection.execute(
                 "INSERT INTO workflow_info(id,env,tenant_id,name,status,dag_config,created_by,updated_by) "
@@ -251,7 +253,7 @@ class ReplayFixture:
                 "FROM workflow_info WHERE id=%s RETURNING id::text",
                 (
                     workflow,
-                    target_scope["env"],
+                    scope["env"],
                     "Marketpulse frozen replay",
                     history["workflow_id"],
                 ),
@@ -260,7 +262,7 @@ class ReplayFixture:
             account = E2EOtherDefinitions.generate()
             connection.execute(
                 "INSERT INTO ledger_info(id,tenant_id,account_id,exchange,mode,env) VALUES(%s,%s,%s,'BINANCE','backtest',%s)",
-                (wallet, scope["tenant_id"], account, target_scope["env"]),
+                (wallet, scope["tenant_id"], account, scope["env"]),
             )
             run_id = E2EOtherDefinitions.generate()
             connection.execute(
@@ -268,14 +270,13 @@ class ReplayFixture:
                 (
                     run_id,
                     workflow,
-                    target_scope["env"],
+                    scope["env"],
                     scope["tenant_id"],
                     history["run_id"],
                 ),
             )
         config = {
             **context.config,
-            "scope": target_scope,
             "workflow_id": workflow,
             "account_id": account,
             "wallet_id": wallet,

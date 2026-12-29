@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 pub(super) struct Fixture;
 
 #[test]
-fn worker_binds_the_operator_api_endpoint_and_secret_reference() {
+fn worker_binds_the_operator_api_endpoint_without_static_credentials() {
     let mut plan = Fixture::plans().remove(0);
     let mut api = sigbot_core::config::config::InternalApiProperties::default();
     api.endpoint = "http://sigbot-server:9000".into();
@@ -23,10 +23,9 @@ fn worker_binds_the_operator_api_endpoint_and_secret_reference() {
         plan.environment["SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT"],
         api.endpoint
     );
-    assert_eq!(
-        plan.environment["SIGBOT__SERVICES__PLATFORM__API__INTERNAL__TOKEN_SECRET"],
-        "runtime_api_token"
-    );
+    assert!(!plan
+        .environment
+        .contains_key("SIGBOT__SERVICES__PLATFORM__API__INTERNAL__TOKEN_SECRET"));
     assert!(!plan.environment.keys().any(|key| key.contains("PASSWORD")));
     api.enabled = false;
     assert!(plan.bind_api(&api).is_err());
@@ -89,12 +88,14 @@ impl Fixture {
             configuration: WorkerConfiguration::Kubernetes {
                 namespace: format!("sigbot-t{}", Self::tenant()),
                 runtime_secret: "sigbot-runtime".into(),
+                workload_identity_secret: "sigbot-runtime-identity".into(),
                 runtime_config_map: "sigbot-runtime".into(),
                 service_account: "sigbot-worker".into(),
                 secret_revision: "1".into(),
                 log_pvc_prefix: String::new(),
                 egress_cidrs: Vec::new(),
                 egress_ports: vec![1883, 5432, 6379, 443],
+                host_aliases: BTreeMap::new(),
             },
             middleware: TenantMiddlewareConfiguration::default(),
             labels: BTreeMap::new(),
@@ -197,6 +198,69 @@ fn reconciliation_is_stable_and_manifests_enforce_single_owner_and_secret_refere
             manifest["spec"]["template"]["metadata"]["annotations"]
         );
     }
+}
+
+#[test]
+fn only_datafeed_mounts_the_selected_workload_identity_with_operator_dns() {
+    let mut target = Fixture::target();
+    if let WorkerConfiguration::Kubernetes { host_aliases, .. } = &mut target.configuration {
+        host_aliases.insert("10.43.0.20".into(), vec!["sigbot.e2e.test".into()]);
+    }
+    let config = sigbot_core::config::config::ControllerProperties::default();
+    for plan in Fixture::plans() {
+        let manifest = serde_json::to_value(KubernetesController::manifest(&plan, &config, &target).unwrap()).unwrap();
+        let pod = &manifest["spec"]["template"]["spec"];
+        assert!(pod["containers"][0]["envFrom"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|source| source["secretRef"]["name"] != "sigbot-runtime-identity"));
+        assert_eq!(pod["hostAliases"][0]["ip"], "10.43.0.20");
+        let identity = pod["volumes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|volume| volume["name"] == "workload-identity");
+        if plan.module == "datafeed" {
+            let identity = identity.unwrap();
+            assert_eq!(identity["secret"]["secretName"], "sigbot-runtime-identity");
+            assert_eq!(identity["secret"]["items"].as_array().unwrap().len(), 2);
+            let mount = pod["containers"][0]["volumeMounts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|mount| mount["name"] == "workload-identity")
+                .unwrap();
+            assert_eq!(mount["readOnly"], true);
+        } else {
+            assert!(identity.is_none());
+        }
+    }
+    let feed = Fixture::plans()
+        .into_iter()
+        .find(|plan| plan.module == "datafeed")
+        .unwrap();
+    if let WorkerConfiguration::Kubernetes {
+        workload_identity_secret,
+        ..
+    } = &mut target.configuration
+    {
+        workload_identity_secret.clear();
+    }
+    let standalone = serde_json::to_value(KubernetesController::manifest(&feed, &config, &target).unwrap()).unwrap();
+    assert!(standalone["spec"]["template"]["spec"]["volumes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|volume| volume["name"] != "workload-identity"));
+    if let WorkerConfiguration::Kubernetes {
+        workload_identity_secret,
+        ..
+    } = &mut target.configuration
+    {
+        *workload_identity_secret = "sigbot-runtime".into();
+    }
+    assert!(KubernetesController::manifest(&feed, &config, &target).is_err());
 }
 #[test]
 fn plaintext_secret_values_and_unknown_modules_are_rejected() {

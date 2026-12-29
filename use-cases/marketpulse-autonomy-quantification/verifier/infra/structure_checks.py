@@ -85,6 +85,7 @@ class E2ES00StructureVerifier(BaseVerifier):
             assert not (root / obsolete).exists(), f"obsolete case layout: {obsolete}"
         allowed_utilities = {
             "process": {"E2EProcessHelper"},
+            "files": {"E2EFileHelper"},
             "images": {"E2EImagesDefinitions"},
             "postgres": {"E2EPostgresImporter", "E2EPostgresChecker"},
             "pgvector": {"E2EPgvectorImporter"},
@@ -201,14 +202,19 @@ class E2ES00StructureVerifier(BaseVerifier):
         plan = yaml.safe_load((root / "deploy/sigbot/config/config.yaml").read_text())[
             "deployment"
         ]
+        platforms = {
+            "emqx": "${EMQX_PLATFORM:-linux/amd64}",
+            "etcd": "${ETCD_PLATFORM:-linux/amd64}",
+            "kafka": "${KAFKA_PLATFORM:-linux/amd64}",
+        }
         for component in plan["compose"]:
             compose = root / "deploy" / component / "docker-compose.yaml"
             from util.docker import E2EDockerDeployer
 
             document = E2EDockerDeployer.document(compose)
             for name, service in document["services"].items():
-                assert service.get("platform") == (
-                    "${ETCD_PLATFORM:-linux/amd64}" if name == "etcd" else "linux/amd64"
+                assert service.get("platform") == platforms.get(
+                    name, "linux/amd64"
                 ), f"nonstandard platform in {compose}"
                 assert "${" in service["image"], f"image bypasses catalog in {compose}"
         project = root / "deploy/sigbot"

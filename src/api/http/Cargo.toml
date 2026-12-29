@@ -30,6 +30,8 @@ utoipa.workspace = true
 utoipa-swagger-ui.workspace = true
 
 [dev-dependencies]
+openssl.workspace = true
+jsonwebtoken.workspace = true
 authguard-sdk-rust.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true

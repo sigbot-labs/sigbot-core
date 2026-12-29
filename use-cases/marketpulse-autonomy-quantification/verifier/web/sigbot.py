@@ -2,8 +2,8 @@
 
 import json
 import re
-from urllib.parse import parse_qs, quote, urlencode, urlsplit
-from playwright.sync_api import expect
+from urllib.parse import parse_qs, quote, urlsplit
+from playwright.sync_api import Error, expect
 
 
 class SigbotBrowser:
@@ -31,11 +31,14 @@ class SigbotBrowser:
         response = pending.value.response()
         assert response is not None, f"Sigbot {method} {path} did not return a response"
         if not response.ok:
+            evidence = {"path": path, "status": response.status}
+            try:
+                evidence["body"] = response.text()
+            except Error as error:
+                evidence["body_error"] = str(error)
             self.context.evidence(
                 "business-error.json",
-                json.dumps(
-                    {"path": path, "status": response.status, "body": response.text()}
-                ),
+                json.dumps(evidence),
             )
         assert response.ok, f"Sigbot {method} {path} failed: HTTP {response.status}"
         assert (
@@ -57,13 +60,6 @@ class SigbotBrowser:
         return result
 
     def overview(self):
-        self.page.goto(
-            self.context.endpoint("gateway")
-            + "/?"
-            + urlencode({"env": self.env})
-            + "#overview",
-            wait_until="domcontentloaded",
-        )
         result = self.response(
             "/api/v1/overview",
             lambda: self.page.reload(wait_until="domcontentloaded"),
@@ -95,10 +91,16 @@ class SigbotBrowser:
         page = self.page
         assert not page.evaluate("() => performance.getEntriesByType('resource').some(e => e.name.includes('/auth/assets/authguard-remoteEntry.js'))"), "remote loaded before first menu/page activation"
         initial_style = page.locator(".topbar").evaluate("e => [getComputedStyle(e).backgroundColor,getComputedStyle(e).fontFamily]")
+        first_menu_response = len(self.journey.responses)
         page.locator(".profile-button").click()
         for item in ("authguard-menu-language", "authguard-menu-theme", "authguard-menu-access-management", "sign-out"):
             expect(page.get_by_test_id(item)).to_be_visible()
             assert page.get_by_test_id(item).evaluate("e => e.getRootNode() instanceof ShadowRoot")
+        assert any(
+            urlsplit(response["url"]).path == "/auth/assets/authguard-remoteEntry.js"
+            and response["status"] in {200, 304}
+            for response in self.journey.responses[first_menu_response:]
+        ), "profile activation did not load the real remote"
         assert page.locator(".topbar").evaluate("e => [getComputedStyle(e).backgroundColor,getComputedStyle(e).fontFamily]") == initial_style
         page.get_by_test_id("theme-light").click()
         expect(page.locator("html")).to_have_attribute("data-theme", "light")

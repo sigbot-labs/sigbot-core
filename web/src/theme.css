@@ -308,6 +308,19 @@ h1 {
   max-height: calc(100vh - 92px);
   overflow-y: auto;
 }
+.profile-local-sign-in,
+.profile-local-sign-in label {
+  display: grid;
+  gap: 7px;
+}
+.profile-local-sign-in {
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.profile-local-sign-in input {
+  width: 100%;
+  min-width: 0;
+}
 .personal-setting {
   padding: 13px 15px;
   border-bottom: 1px solid var(--border);
@@ -341,7 +354,8 @@ h1 {
   color: var(--ink);
   font-size: 12px;
 }
-.setting-options > button[aria-checked="true"] {
+.setting-options > button[aria-checked="true"],
+.setting-options > button[aria-pressed="true"] {
   border: 2px solid var(--mode-line);
   padding: 7px;
   font-weight: 700;

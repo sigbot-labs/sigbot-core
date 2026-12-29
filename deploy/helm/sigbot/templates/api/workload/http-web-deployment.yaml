@@ -24,11 +24,31 @@ spec:
         - name: web
           image: {{ include "sigbot.image" (dict "root" . "image" .Values.sigbot.web.image) | quote }}
           ports: [{name: http, containerPort: 8080}]
+          {{- with .Values.authguard.integration }}
+          {{- if .enabled }}
+          env:
+            - name: SIGBOT_IAM_CONFIG
+              value: {{ dict "enabled" true "issuer" .issuer "applicationId" .applicationId | toJson | quote }}
+            - {name: SIGBOT_IAM_CONNECT_SRC, value: {{ .issuer | quote }}}
+          {{- end }}
+          {{- end }}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           resources:
             {{- toYaml .Values.sigbot.web.resources | nindent 12 }}
           readinessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /healthz, port: http, scheme: {{ ternary "HTTPS" "HTTP" .Values.sigbot.api.gateway.enabled }}}
           livenessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /healthz, port: http, scheme: {{ ternary "HTTPS" "HTTP" .Values.sigbot.api.gateway.enabled }}}
+          volumeMounts:
+            - {name: nginx-config, mountPath: /etc/nginx/conf.d}
+            {{- if .Values.sigbot.api.gateway.enabled }}
+            - {name: tls, mountPath: /etc/sigbot/tls, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: nginx-config
+          emptyDir: {}
+        {{- if .Values.sigbot.api.gateway.enabled }}
+        - name: tls
+          secret: {secretName: {{ include "sigbot.fullname" . }}-web-tls}
+        {{- end }}
 {{- end }}

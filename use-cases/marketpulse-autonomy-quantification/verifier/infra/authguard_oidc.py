@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import jwt
+import pyotp
 import yaml
 
 from verifier.infra.authguard_policy import AuthguardPolicy
@@ -27,41 +28,74 @@ class AuthguardOidc:
 
     @staticmethod
     def configure(context, runtime, directory_token_env):
-        runtime["authz"]["principal_discovery"]["custom"] = [
-            {
+        runtime["authz"]["principal_discovery"]["custom"] = {
+            "enabled": True,
+            "endpoint": "https://mock-identity-api:8080",
+            "tls": {
                 "enabled": True,
-                "discovery_id": "sigbot-e2e-directory",
-                "url": "http://mock-identity-api:8080",
-                "issuer": "urn:sigbot:e2e:directory",
-                "jwt_token": "${" + directory_token_env + "}",
-                "allow_insecure_http": True,
-                "request": {"path": "search"},
-                "response": {
-                    "array_path": "/items",
-                    "id_attr": "id",
-                    "display_name_attr": "displayName",
-                    "kind_attr": "kind",
-                    "enabled_attr": "enabled",
-                },
-            }
-        ]
+                "trust_ca_cert_base64": "${AG_AUTHZ_CUSTOM_TLS_CA}",
+            },
+            "auth": {"type": "api_key", "api_key": "${" + directory_token_env + "}"},
+            "request_params": {
+                "path": "search",
+                "text_param": "search",
+                "offset_param": "offset",
+                "limit_param": "limit",
+                "external_id_param": "id",
+            },
+            "response_extractor": {
+                "array_path": "/items",
+                "id_attr": "id",
+                "display_name_attr": "displayName",
+                "kind_attr": "kind",
+                "enabled_attr": "enabled",
+            },
+        }
 
     @staticmethod
     def register_user(context, gateway, login, password):
         metadata = gateway.request("GET", "/.well-known/authn.json")
         metadata.raise_for_status()
         assert metadata.json()["bizApp"]["id"] == "sigbot"
-        registration = gateway.request(
+        from verifier.infra.authguard import AuthguardDeployment
+
+        invitation = gateway.request(
             "POST",
-            "/auth/password/register",
+            "/auth/management/api/v1/principal-invitations",
+            headers={
+                "authorization": "Bearer " + os.environ[AuthguardDeployment.api_token]
+            },
+            json={"email": login, "display_name": "Sigbot E2E operator"},
+        )
+        invitation.raise_for_status()
+        code = parse_qs(urlsplit(invitation.json()["invitation_url"]).fragment)["code"][
+            0
+        ]
+        challenge = gateway.request(
+            "POST",
+            "/auth/password/activation/challenge",
             json={
-                "login": login,
+                "code": code,
                 "password": password,
                 "displayName": "Sigbot E2E operator",
             },
         )
+        challenge.raise_for_status()
+        enrollment = challenge.json()
+        assert not enrollment["existingTotp"]
+        counter = int(time.time()) // 30 - 1
+        registration = gateway.request(
+            "POST",
+            "/auth/password/activation/verify",
+            json={
+                "challengeId": enrollment["challengeId"],
+                "totp": pyotp.TOTP(enrollment["secret"]).at(counter * 30),
+            },
+        )
         registration.raise_for_status()
         principal = registration.json()["principal"]
+        assert principal["principalId"] == invitation.json()["principal"]["id"]
+        assert principal["amr"] == ["pwd", "otp"]
         assert "accessToken" not in registration.json()
         verifier, state, nonce = (secrets.token_urlsafe(48) for _ in range(3))
         challenge = (
@@ -117,7 +151,12 @@ class AuthguardOidc:
         )
         assert claims["nonce"] == nonce and claims["sub"] == principal["principalId"]
         assert gateway.request("POST", "/auth/oidc/token", data=form).status_code == 400
-        return {"principal": principal, "accessToken": token.json()["access_token"]}
+        return {
+            "principal": principal,
+            "accessToken": token.json()["access_token"],
+            "totp_secret": enrollment["secret"],
+            "last_totp_counter": counter,
+        }
 
     @classmethod
     def workload(cls, context, workflow_id, *, api_token, apply_runtime, ca_file):
@@ -135,9 +174,9 @@ class AuthguardOidc:
                     "principal-discovery/materialize",
                     json={
                         "reference": {
-                            "provider_id": "sigbot-e2e-directory",
-                            "issuer": "urn:sigbot:e2e:directory",
-                            "external_id": client_id,
+                            "provider_id": "custom",
+                            "issuer": "https://mock-identity-api:8080",
+                            "external_id": "workload:" + client_id,
                         }
                     },
                 )
@@ -167,15 +206,15 @@ class AuthguardOidc:
             public.update(kid="sigbot-e2e-primary", alg="RS256", use="sig")
             values = yaml.safe_load((directory / "authguard-values.yaml").read_text())
             runtime = yaml.safe_load(
-                values["authguard-middleware"]["authguard"]["authguard-config"]
+                values["authguard"]["server"]["authguard"]["authguard-config"]
             )
-            runtime["authn"]["oidc"]["clients"][client_id] = {
-                "grantTypes": ["client_credentials"],
-                "tokenEndpointAuthMethod": "private_key_jwt",
+            runtime["authn"]["standalone"]["oidc_server"]["clients"][client_id] = {
+                "grant_types": ["client_credentials"],
+                "token_endpoint_auth_method": "private_key_jwt",
                 "jwks": {"keys": [public]},
-                "principalId": principal["id"],
+                "principal_id": principal["id"],
                 "audience": "sigbot",
-                "tokenTtl": "5m",
+                "token_ttl": "5m",
                 "scopes": ["api"],
                 "claims": {
                     "tenant_id": context.config["scope"]["tenant_id"],
@@ -220,10 +259,16 @@ class AuthguardOidc:
                 state["key_file"],
             )
             if key not in cls.clients:
-                cls.clients[key] = AuthguardAuthnClient.for_workload_identity()
+                cls.clients[
+                    key
+                ] = AuthguardAuthnClient.from_env().for_workload_identity()
             token = cls.clients[key].get_access_token()
             assert cls.clients[key].get_access_token() == token
-        return {"principal_id": state["principal_id"], "access_token": token}
+        return {
+            "principal_id": state["principal_id"],
+            "access_token": token,
+            "environment": configuration,
+        }
 
     @staticmethod
     def wait_authn(context, ca_file):

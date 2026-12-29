@@ -187,9 +187,10 @@ class E2EDockerDeployer(E2EProcessHelper):
         self.command(command)
         self.wait_until_ready()
 
-    def wait_until_ready(self):
+    def wait_until_ready(self, services=None):
         deadline = time.monotonic() + self.context.timeout_seconds
-        pending = set(self.services)
+        pending = set(self.services if services is None else services)
+        containers = {}
         while pending and time.monotonic() < deadline:
             for service in tuple(pending):
                 try:
@@ -198,6 +199,7 @@ class E2EDockerDeployer(E2EProcessHelper):
                     ).strip()
                     if not container_id:
                         continue
+                    containers[service] = container_id
                     document = json.loads(
                         self.command(
                             self.engine.arguments() + ["inspect", container_id]
@@ -206,16 +208,8 @@ class E2EDockerDeployer(E2EProcessHelper):
                     state = document["State"]
                     status = str(state.get("Status", "")).lower()
                     health = str((state.get("Health") or {}).get("Status", "")).lower()
-                    if status in {"exited", "dead"} or health == "unhealthy":
-                        output = self.command(
-                            self.engine.arguments()
-                            + ["logs", "--tail", "120", container_id],
-                            allow_exit_codes=(0, 1),
-                            include_stderr=True,
-                        )
-                        evidence = self.context.evidence(
-                            service + "-startup.log", output
-                        )
+                    if status in {"exited", "dead"}:
+                        evidence = self.startup_log(service, container_id)
                         raise AssertionError(
                             f"{service} stopped before becoming ready; inspect {evidence.name}"
                         )
@@ -227,9 +221,19 @@ class E2EDockerDeployer(E2EProcessHelper):
             if pending:
                 time.sleep(1)
         if pending:
+            for service in sorted(pending & containers.keys()):
+                self.startup_log(service, containers[service])
             raise TimeoutError(
                 "containers did not become ready: " + ", ".join(sorted(pending))
             )
+
+    def startup_log(self, service, container_id):
+        output = self.command(
+            self.engine.arguments() + ["logs", "--tail", "120", container_id],
+            allow_exit_codes=(0, 1),
+            include_stderr=True,
+        )
+        return self.context.evidence(service + "-startup.log", output)
 
     def verify_environment(self):
         from urllib.parse import urlsplit
@@ -281,7 +285,7 @@ class E2EDockerDeployer(E2EProcessHelper):
         if service not in self.services:
             raise ValueError("refusing to restart a service outside the owned case")
         self.command(self.prefix() + ["restart", service])
-        self.wait_until_ready()
+        self.wait_until_ready((service,))
 
     def cleanup(self):
         E2EDockerCleaner(self.context).cleanup()

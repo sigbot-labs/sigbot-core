@@ -90,6 +90,7 @@ impl DockerController {
                 network,
                 environment_file,
                 log_volume_prefix,
+                ..
             } => Ok((network, environment_file, log_volume_prefix)),
             _ => anyhow::bail!("Docker worker requires Docker runtime configuration"),
         }
@@ -184,6 +185,31 @@ impl DockerController {
         } else {
             None
         };
+        if plan.module == "datafeed" {
+            let WorkerConfiguration::Docker {
+                workload_identity_volume,
+                ..
+            } = &target.configuration
+            else {
+                unreachable!("Docker settings validated")
+            };
+            ensure!(
+                !workload_identity_volume.is_empty(),
+                "Datafeed requires an operator-provisioned workload identity volume"
+            );
+            let identity = self
+                .client
+                .inspect_volume(workload_identity_volume)
+                .await
+                .context("workload identity volume unavailable")?;
+            ensure!(
+                identity.labels.get("sigbot.io/scope") == Some(&format!("{}:{}", target.env, target.tenant_id)),
+                "workload identity volume does not match worker scope"
+            );
+            binds
+                .get_or_insert_with(Vec::new)
+                .push(format!("{workload_identity_volume}:/etc/sigbot/credentials:ro"));
+        }
         let volume_name = format!("{}-config", plan.name);
         let volume = self
             .client

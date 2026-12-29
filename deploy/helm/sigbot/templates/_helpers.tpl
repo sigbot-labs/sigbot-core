@@ -92,12 +92,33 @@ Create the name of the service account to use
 
 {{/* Only API adapters validate direct contexts signed by Authguard. */}}
 {{- define "sigbot.authguardEnvironment" -}}
-{{- if (index .Values "authguard-middleware").authguard.authz.enabled }}
+- {name: SIGBOT__AUTHGUARD__ENABLED, value: {{ .Values.authguard.integration.enabled | quote }}}
+{{- if .Values.authguard.integration.enabled }}
+- {name: SIGBOT__AUTHGUARD__APPLICATION_ID, value: {{ required "authguard.integration.applicationId is required" .Values.authguard.integration.applicationId | quote }}}
+- {name: SIGBOT__AUTHGUARD__SERVICE, value: {{ .Values.authguard.integration.applicationId | quote }}}
+- {name: SIGBOT__AUTHGUARD__OAUTH__ISSUER, value: {{ .Values.authguard.integration.issuer | quote }}}
+- {name: SIGBOT__AUTHGUARD__OAUTH__DISCOVERY_URL, value: {{ printf "%s/.well-known/openid-configuration" .Values.authguard.integration.issuer | quote }}}
+- {name: SIGBOT__AUTHGUARD__SERVICE_ENV, value: {{ required "authguard.integration.environment is required" .Values.authguard.integration.environment | quote }}}
 - name: AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY
   valueFrom:
     secretKeyRef:
-      name: {{ (index .Values "authguard-middleware").secrets.kubernetes.existingSecret }}
+      name: {{ .Values.secrets.existingSecret }}
       key: AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY
+- name: AUTHGUARD__SDK__AUTHZ__TOKEN_PUBLIC_KEY_BASE64
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.secrets.existingSecret }}
+      key: AUTHGUARD__SDK__AUTHZ__TOKEN_PUBLIC_KEY_BASE64
+{{- else if .Values.sigbot.api.standalone.tokenSecretName }}
+{{- $local := .Values.sigbot.api.standalone }}
+- {name: SIGBOT__AUTHGUARD__SERVICE_TENANT_ID, value: {{ required "sigbot.api.standalone.tenantId is required" $local.tenantId | quote }}}
+- {name: SIGBOT__AUTHGUARD__SERVICE_ENV, value: {{ required "sigbot.api.standalone.environment is required" $local.environment | quote }}}
+- {name: SIGBOT__AUTHGUARD__SERVICE_PRINCIPAL_ID, value: {{ required "sigbot.api.standalone.principalId is required" $local.principalId | quote }}}
+- name: SIGBOT_STANDALONE_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ $local.tokenSecretName }}
+      key: SIGBOT_STANDALONE_TOKEN
 {{- end }}
 {{- end -}}
 
@@ -122,7 +143,13 @@ Create the name of the service account to use
 {{/* Non-sensitive Helm overrides for the single typed Sigbot configuration. */}}
 {{- define "sigbot.configEnvironment" -}}
 - {name: SIGBOT_CFG_PATH, value: /etc/sigbot/sigbot.yaml}
-- {name: SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT, value: {{ printf "http://%s-server.%s.svc.cluster.local:%d" (include "sigbot.fullname" .) .Release.Namespace (int .Values.sigbot.api.service.port) | quote }}}
+{{- if .Values.sigbot.api.gateway.enabled }}
+{{- $origin := required "sigbot.api.gateway.publicOrigin is required" .Values.sigbot.api.gateway.publicOrigin }}
+{{- if not (hasPrefix "https://" $origin) }}
+{{- fail "sigbot.api.gateway.publicOrigin must use HTTPS" }}
+{{- end }}
+- {name: SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT, value: {{ $origin | quote }}}
+{{- end }}
 - {name: SIGBOT__SERVICES__PLATFORM__API__INTERNAL__NAMESPACE, value: {{ .Release.Namespace | quote }}}
 - {name: SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__NAMESPACE_PREFIX, value: {{ .Values.sigbot.controller.workerNamespacePrefix | quote }}}
 - {name: SIGBOT__STORAGE__PROVIDER, value: Postgres}
