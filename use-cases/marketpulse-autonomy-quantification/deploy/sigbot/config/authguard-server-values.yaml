@@ -1,5 +1,8 @@
-authguard-middleware:
-  enabled: true
+authguard:
+  server:
+    enabled: true
+  integration:
+    enabled: false
 sigbot:
   api:
     enabled: false

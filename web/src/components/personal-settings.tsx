@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ShieldAlert } from "lucide-react";
 import { useScope } from "../lib/workspace";
 import { t } from "../lib/i18n";
+import { AuthguardRuntime } from "../lib/authguard";
 import { AuthguardMenuItem } from "./authguard-menu";
 
 export function PersonalSettings() {
@@ -39,8 +40,47 @@ export function PersonalSettings() {
         </div>
       </div>
 
-      <AuthguardMenuItem kind="language" />
-      <AuthguardMenuItem kind="theme" />
+      {AuthguardRuntime.enabled ? (
+        <>
+          <AuthguardMenuItem kind="language" />
+          <AuthguardMenuItem kind="theme" />
+        </>
+      ) : (
+        <>
+          <div className="setting-options" role="group" aria-label={t("语言")}>
+            <button
+              data-testid="locale-en_US"
+              aria-pressed={scope.language === "en"}
+              onClick={() => scope.setLanguage("en")}
+            >
+              EN
+            </button>
+            <button
+              data-testid="locale-zh_CN"
+              aria-pressed={scope.language === "zh"}
+              onClick={() => scope.setLanguage("zh")}
+            >
+              中
+            </button>
+          </div>
+          <div className="setting-options" role="group" aria-label={t("主题")}>
+            <button
+              data-testid="theme-light"
+              aria-pressed={scope.theme === "light"}
+              onClick={() => scope.setTheme("light")}
+            >
+              {t("浅色")}
+            </button>
+            <button
+              data-testid="theme-dark"
+              aria-pressed={scope.theme === "dark"}
+              onClick={() => scope.setTheme("dark")}
+            >
+              {t("深色")}
+            </button>
+          </div>
+        </>
+      )}
       {confirmLive &&
         createPortal(
           <div className="modal-backdrop">

@@ -76,10 +76,10 @@ impl WorkspaceFixture {
         deny: bool,
     ) -> reqwest::Response {
         let resource = format!(
-            "urn:iam:default:sigbot:global:{tenant}:{}",
+            "urn:iam:default:sigbot:{tenant}:{}",
             path.split('?').next().unwrap().trim_start_matches('/')
         );
-        let grant = format!("urn:iam:default:sigbot:global:{tenant}:environment/dev/**");
+        let grant = format!("urn:iam:default:sigbot:{tenant}:environment/dev/**");
         let context = AccessContext::new(
             AccessContextInput {
                 principal_id: viewer.into(),
@@ -92,6 +92,7 @@ impl WorkspaceFixture {
                 resource_urn: resource.clone(),
                 allow_resource_urns: vec![resource, grant.clone()],
                 deny_resource_urns: if deny { vec![grant] } else { vec![] },
+                policies: vec![],
                 policy_revision: 1,
             },
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
@@ -181,17 +182,14 @@ async fn workspace_views_preserve_scope_trace_and_per_viewer_read_idempotency() 
     assert_eq!(market["data"][0]["value"], "75000");
     let path = format!("/api/v1/workflows/{workflow}/events?env=dev");
     use sigbot_core::modules::workflow::handler::workflow::{IWorkflowHandler, WorkflowHandler};
-    let resource = format!("urn:iam:default:sigbot:global:{tenant}:api/v1/workflows/{workflow}/events");
+    let resource = format!("urn:iam:default:sigbot:{tenant}:api/v1/workflows/{workflow}/events");
     let identity =
         sigbot_core::context::identity::RequestIdentity::new(authguard_sdk_rust::sdk::authz::RequestAccess {
             principal_id: "alice".into(),
             action: "sigbot:read".into(),
             resource_urn: resource.clone(),
             grants: authguard_sdk_rust::sdk::authz::AccessGrantSet::new(
-                vec![
-                    resource,
-                    format!("urn:iam:default:sigbot:global:{tenant}:environment/dev/**"),
-                ],
+                vec![resource, format!("urn:iam:default:sigbot:{tenant}:environment/dev/**")],
                 vec![],
             ),
         })?;

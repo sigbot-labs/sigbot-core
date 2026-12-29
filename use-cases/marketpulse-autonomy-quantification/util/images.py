@@ -28,6 +28,10 @@ class E2EImagesDefinitions:
     def platform_for(cls, reference):
         if reference == os.environ.get("ETCD_IMAGE"):
             return os.environ.get("ETCD_PLATFORM", cls.platform)
+        if reference == os.environ.get("MARKETPULSE_EMQX_IMAGE"):
+            return os.environ.get("EMQX_PLATFORM", cls.platform)
+        if reference == os.environ.get("MARKETPULSE_KAFKA_IMAGE"):
+            return os.environ.get("KAFKA_PLATFORM", cls.platform)
         if (
             reference == os.environ.get("SOLANA_IMAGE")
             and platform.system() == "Darwin"
@@ -138,8 +142,7 @@ class E2EImagesDefinitions:
                         mirror_repository = mirror_reference.split("@", 1)[0].rsplit(
                             ":", 1
                         )[0]
-                        if "@sha256:" in reference or "@sha256:" in global_images[key]:
-                            source_reference = global_images[key]
+                        source_reference = global_images[key]
                         break
                 output = process.command(
                     [
@@ -216,6 +219,22 @@ class E2EImagesDefinitions:
     class Catalog:
         mirror_registry = "registry.cn-shenzhen.aliyuncs.com/wl4g"
         external_images = {
+            "CERT_MANAGER_CONTROLLER_IMAGE": (
+                "quay.io/jetstack/cert-manager-controller:v1.21.3",
+                "jetstack_cert-manager-controller:v1.21.3",
+            ),
+            "CERT_MANAGER_WEBHOOK_IMAGE": (
+                "quay.io/jetstack/cert-manager-webhook:v1.21.3",
+                "jetstack_cert-manager-webhook:v1.21.3",
+            ),
+            "CERT_MANAGER_CAINJECTOR_IMAGE": (
+                "quay.io/jetstack/cert-manager-cainjector:v1.21.3",
+                "jetstack_cert-manager-cainjector:v1.21.3",
+            ),
+            "CERT_MANAGER_STARTUPAPICHECK_IMAGE": (
+                "quay.io/jetstack/cert-manager-startupapicheck:v1.21.3",
+                "jetstack_cert-manager-startupapicheck:v1.21.3",
+            ),
             "ETCD_IMAGE": (
                 "docker.io/bitnamilegacy/etcd:3.6.4-debian-12-r3",
                 "bitnami_etcd:3.6.4-debian-12-r3",
@@ -286,10 +305,10 @@ class E2EImagesDefinitions:
                 "jaegertracing_all-in-one:1.64.0",
             ),
             "KAFKA_IMAGE": ("docker.io/apache/kafka:4.1.1", "apache_kafka:4.1.1"),
-            "AUTHGUARD_IMAGE": ("ghcr.io/wl4g/authguard:2.3.7", "authguard:2.3.7"),
+            "AUTHGUARD_IMAGE": ("ghcr.io/wl4g/authguard:6.2.0", "authguard:6.2.0"),
             "AUTHGUARD_WEB_IMAGE": (
-                "ghcr.io/wl4g/authguard-web:2.3.7",
-                "authguard-web:2.3.7",
+                "ghcr.io/wl4g/authguard-web:6.2.0",
+                "authguard-web:6.2.0",
             ),
             "ENVOY_GATEWAY_IMAGE": (
                 "docker.io/envoyproxy/gateway:v1.9.0",
@@ -443,13 +462,16 @@ class E2EImagesDefinitions:
                             }
                         },
                         "redis_cluster": {"image": image("AUTHGUARD_REDIS_IMAGE")},
-                        "postgresql": {"image": image("POSTGRES_IMAGE")},
+                        "postgresql": {
+                            "image": image("POSTGRES_IMAGE"),
+                            "volumePermissions": {"image": image("POSTGRES_IMAGE")},
+                        },
                     },
                 },
             }
 
             middleware = result.pop("middleware")
-            result["authguard-middleware"] = middleware["authguard"]
+            result["authguard"] = {"server": middleware["authguard"]}
             result["postgres"] = {"image": image("POSTGRES_IMAGE")}
             result["pgvector"] = {"image": image("PGVECTOR_IMAGE")}
             result["timescaledb"] = {

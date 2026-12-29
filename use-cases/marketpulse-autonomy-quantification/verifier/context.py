@@ -260,7 +260,6 @@ class CaseEnvironment:
                 os.environ[config["database_url_env"]] = urlunsplit(
                     database._replace(netloc=netloc)
                 )
-        plan["api_port"] = urlsplit(config["endpoints"]["api"]).port
 
 
 class BaseVerifier:

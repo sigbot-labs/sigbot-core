@@ -15,7 +15,7 @@ spec:
         name: {{ . }}
         {{- end }}
         container:
-          image: {{ (index .Values "authguard-middleware").envoy_gateway.global.images.envoyProxy.image }}
+          image: {{ .Values.authguard.server.envoy_gateway.global.images.envoyProxy.image }}
           resources:
             requests: {cpu: 50m, memory: 64Mi}
             limits: {cpu: 500m, memory: 256Mi}

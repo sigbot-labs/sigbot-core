@@ -1,0 +1,33 @@
+{{- $iam := .Values.authguard.integration -}}
+{{- if and $iam.enabled (not .Values.authguard.server.enabled) $iam.upstreams }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "sigbot.fullname" . }}-iam
+spec:
+  {{- include "sigbot.apiRouteSpec" . | nindent 2 }}
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /auth/assets}
+        - path: {type: Exact, value: /auth/login}
+        - path: {type: Exact, value: /auth/register}
+        - path: {type: Exact, value: /auth/activate}
+        - path: {type: Exact, value: /auth/profile}
+        - path: {type: Exact, value: /auth/account/security}
+        - path: {type: Exact, value: /auth/oidc/callback}
+      backendRefs:
+        - {{- toYaml (required "authguard.integration.upstreams.web is required" $iam.upstreams.web) | nindent 10 }}
+    - matches:
+        - path: {type: PathPrefix, value: /.well-known}
+        - path: {type: PathPrefix, value: /auth}
+      backendRefs:
+        - {{- toYaml (required "authguard.integration.upstreams.authn is required" $iam.upstreams.authn) | nindent 10 }}
+    - matches:
+        - path: {type: PathPrefix, value: /auth/management/api}
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path: {type: ReplacePrefixMatch, replacePrefixMatch: /api}
+      backendRefs:
+        - {{- toYaml (required "authguard.integration.upstreams.authz is required" $iam.upstreams.authz) | nindent 10 }}
+{{- end }}

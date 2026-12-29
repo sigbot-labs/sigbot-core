@@ -1,7 +1,7 @@
 dependencies:
-- name: authguard-charts
-  repository: oci://ghcr.io/wl4g
-  version: 2.3.7
+- name: authguard
+  repository: file://../authguard-server
+  version: 0.1.0
 - name: postgresql
   repository: oci://registry-1.docker.io/bitnamicharts
   version: 18.8.13
@@ -32,5 +32,5 @@ dependencies:
 - name: etcd
   repository: oci://registry-1.docker.io/bitnamicharts
   version: 12.0.18
-digest: sha256:a4068705c18df4fff582999f2120adb3d76fc0cd08fafad4060ca51245758ca1
-generated: "2026-12-05T11:36:49.747101+08:00"
+digest: sha256:63fdcb4d1527586f2adf7128056e9c5d0f1c5e878e95e87c29e07784e7fc1890
+generated: "2026-12-28T16:23:24.751434+08:00"

@@ -1,3 +1,4 @@
+import { AuthguardRuntime } from "../lib/authguard";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useScope } from "../lib/workspace";
 import { t } from "../lib/i18n";
@@ -5,15 +6,40 @@ import { RemoteBoundary } from "./remote-boundary";
 import style from "./authguard-menu.css?inline";
 
 const Remote = {
-  language: lazy(() => import("authguard/LanguageMenuItem")),
-  theme: lazy(() => import("authguard/ThemeMenuItem")),
-  access: lazy(() => import("authguard/AccessManagementMenuItem")),
-  token: lazy(() => import("authguard/ApiTokenMenuItem")),
-  signOut: lazy(() => import("authguard/SignOutMenuItem")),
+  profile: lazy(() =>
+    AuthguardRuntime.load<typeof import("authguard/ProfileMenuItem")>(
+      "authguard/ProfileMenuItem",
+    ),
+  ),
+  language: lazy(() =>
+    AuthguardRuntime.load<typeof import("authguard/LanguageMenuItem")>(
+      "authguard/LanguageMenuItem",
+    ),
+  ),
+  theme: lazy(() =>
+    AuthguardRuntime.load<typeof import("authguard/ThemeMenuItem")>(
+      "authguard/ThemeMenuItem",
+    ),
+  ),
+  access: lazy(() =>
+    AuthguardRuntime.load<typeof import("authguard/AccessManagementMenuItem")>(
+      "authguard/AccessManagementMenuItem",
+    ),
+  ),
+  token: lazy(() =>
+    AuthguardRuntime.load<typeof import("authguard/ApiTokenMenuItem")>(
+      "authguard/ApiTokenMenuItem",
+    ),
+  ),
+  signOut: lazy(() =>
+    AuthguardRuntime.load<typeof import("authguard/SignOutMenuItem")>(
+      "authguard/SignOutMenuItem",
+    ),
+  ),
 };
 type MenuProps =
   | { kind: "language" | "theme" }
-  | { kind: "access"; onActivate: () => void }
+  | { kind: "access" | "profile"; onActivate: () => void }
   | { kind: "token"; token: string; onToken: (value: string) => void }
   | { kind: "signOut"; onSignOut: () => Promise<void> };
 
@@ -114,6 +140,12 @@ export function AuthguardMenuItem(props: MenuProps) {
         >
           {props.kind === "language" && <Remote.language {...common} />}
           {props.kind === "theme" && <Remote.theme {...common} />}
+          {props.kind === "profile" && (
+            <Remote.profile
+              {...common}
+              authguard_on_profile={props.onActivate}
+            />
+          )}
           {props.kind === "access" && (
             <Remote.access
               {...common}

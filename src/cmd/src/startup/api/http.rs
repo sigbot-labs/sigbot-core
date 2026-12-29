@@ -28,6 +28,7 @@ use common_telemetry::error;
 use common_telemetry::info;
 use sigbot_core::config::config::get_config;
 use sigbot_core::context::state::SigbotState;
+use sigbot_core::transport::http_server::HttpServer;
 use sigbot_http::http::SigbotPlatformApiServer;
 use sigbot_http::http::{IHttpApi, MiddlewareFunction};
 use std::sync::Arc;
@@ -81,8 +82,8 @@ impl SigbotHttpStarter {
         let config = get_config();
         let app_state = SigbotState::new(&config).await;
         assert!(
-            app_state.authguard.is_configured(),
-            "API requires a configured Authguard verifier"
+            !config.authguard.enabled || app_state.authguard.is_configured(),
+            "IAM integration requires a configured AuthGuard verifier"
         );
         let http_state = app_state.clone();
         let context = ApplicationContext::global();
@@ -114,11 +115,8 @@ impl SigbotHttpStarter {
         common_telemetry::readiness::RuntimeReadiness::business("api", true);
         let readiness = common_telemetry::readiness::RuntimeReadiness::task("api.listener");
         readiness.set(true);
-        match axum::serve(listener, app_router.into_make_service())
-            .with_graceful_shutdown(ShutdownSignal::wait())
-            // .tcp_nodelay(true)
-            .await
-        {
+        // .tcp_nodelay(true)
+        match HttpServer::serve(listener, app_router, config.server.tls.as_ref(), ShutdownSignal::wait()).await {
             Ok(_) => info!("API Server shut down gracefully"),
             Err(e) => {
                 error!("Error running API Server: {}", e);

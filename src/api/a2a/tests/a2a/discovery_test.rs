@@ -23,10 +23,7 @@ impl DiscoveryFixture {
     const KEY: &'static [u8] = b"isolated-a2a-discovery-context-signing-key";
     fn token(path: &str) -> String {
         let tenant = sigbot_types::Uuid::now_v7();
-        let resource = format!(
-            "urn:iam:default:sigbot:global:{tenant}:{}",
-            path.trim_start_matches('/')
-        );
+        let resource = format!("urn:iam:default:sigbot:{tenant}:{}", path.trim_start_matches('/'));
         let context = AccessContext::new(
             AccessContextInput {
                 principal_id: "a2a-discovery-test".into(),
@@ -34,6 +31,7 @@ impl DiscoveryFixture {
                 resource_urn: resource.clone(),
                 allow_resource_urns: vec![resource],
                 deny_resource_urns: vec![],
+                policies: vec![],
                 policy_revision: 1,
             },
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
@@ -99,7 +97,7 @@ async fn official_public_and_authenticated_extended_cards_use_the_advertised_rpc
     assert_eq!(unauthorized.headers()["www-authenticate"], "Bearer");
     let response = client
         .post(format!("{base}/a2a"))
-        .bearer_auth(DiscoveryFixture::token("/a2a"))
+        .header("x-authguard-context", DiscoveryFixture::token("/a2a"))
         .json(&request)
         .send()
         .await?;
@@ -118,7 +116,7 @@ async fn official_public_and_authenticated_extended_cards_use_the_advertised_rpc
     assert!(extended.get("error").is_none(), "{extended}");
     let wrong_path = client
         .post(format!("{base}/a2a"))
-        .bearer_auth(DiscoveryFixture::token("/different"))
+        .header("x-authguard-context", DiscoveryFixture::token("/different"))
         .json(&request)
         .send()
         .await?;

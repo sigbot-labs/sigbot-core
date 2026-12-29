@@ -44,14 +44,25 @@ spec:
             {{- include "sigbot.tenantMiddlewareEnvironment" . | nindent 12 }}
             {{- include "sigbot.secretEnvironment" . | nindent 12 }}
             {{- include "sigbot.authguardEnvironment" . | nindent 12 }}
+            {{- if .Values.sigbot.api.gateway.enabled }}
+            - {name: SIGBOT__SERVER__TLS__CERTIFICATE_FILE, value: /etc/sigbot/tls/tls.crt}
+            - {name: SIGBOT__SERVER__TLS__PRIVATE_KEY_FILE, value: /etc/sigbot/tls/tls.key}
+            {{- end }}
           resources:
             {{- toYaml .Values.sigbot.api.resources | nindent 12 }}
           readinessProbe: {httpGet: {path: /_/healthz, port: management}}
           livenessProbe: {httpGet: {path: /_/livez, port: management}}
           volumeMounts:
+            {{- if .Values.sigbot.api.gateway.enabled }}
+            - {name: tls, mountPath: /etc/sigbot/tls, readOnly: true}
+            {{- end }}
             - {name: config, mountPath: /etc/sigbot/sigbot.yaml, subPath: sigbot.yaml, readOnly: true}
             - {name: storage, mountPath: /var/lib/sigbot/storage}
       volumes:
+        {{- if .Values.sigbot.api.gateway.enabled }}
+        - name: tls
+          secret: {secretName: {{ include "sigbot.fullname" . }}-a2a-tls}
+        {{- end }}
         - name: scratch
           emptyDir: {sizeLimit: 256Mi}
         - name: config

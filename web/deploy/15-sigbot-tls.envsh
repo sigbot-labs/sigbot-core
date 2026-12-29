@@ -1,0 +1,10 @@
+#!/bin/sh
+export SIGBOT_WEB_LISTEN=8080
+export SIGBOT_WEB_TLS_CONFIGURATION=
+if [ -f /etc/sigbot/tls/tls.crt ]; then
+    export SIGBOT_WEB_LISTEN='8080 ssl'
+    export SIGBOT_WEB_TLS_CONFIGURATION='ssl_certificate /etc/sigbot/tls/tls.crt; ssl_certificate_key /etc/sigbot/tls/tls.key;'
+fi
+
+export SIGBOT_IAM_CONFIG=${SIGBOT_IAM_CONFIG:-'{"enabled":false}'}
+export SIGBOT_IAM_CONNECT_SRC=${SIGBOT_IAM_CONNECT_SRC:-}

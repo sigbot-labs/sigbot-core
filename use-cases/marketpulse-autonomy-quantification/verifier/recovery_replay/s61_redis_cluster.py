@@ -71,30 +71,27 @@ class RedisRecovery:
     def cli(self, container, *arguments):
         return self.run(["exec", container, "redis-cli", "--raw", "-c", *arguments])
 
-    def ready(self, ids):
+    def ready(self, ids, *command, expected):
         while time.monotonic() < self.deadline:
-            for cid in ids:
-                state = json.loads(
-                    self.run(["inspect", "--format", "{{json .State}}", cid])
-                )
+            states = self.run(["inspect", "--format", "{{.Id}} {{json .State}}", *ids])
+            for entry in states.splitlines():
+                cid, state_json = entry.split(maxsplit=1)
+                state = json.loads(state_json)
                 if state.get("Status") in {"exited", "dead"}:
                     self.run(["logs", "--tail", "80", cid], cleanup=True)
                     raise AssertionError(
                         f"owned Redis recovery node exited ({state.get('ExitCode')}); inspect redis-cluster-recovery.log"
                     )
             try:
-                if all(
-                    "cluster_state:ok" in self.cli(cid, "CLUSTER", "INFO")
-                    for cid in ids
-                ):
+                if all(expected in self.cli(cid, *command) for cid in ids):
                     return
-            except RuntimeError:
+            except (RuntimeError, subprocess.TimeoutExpired):
                 pass
             time.sleep(1)
-        raise TimeoutError("official Redis cluster did not initialize/recover")
+        raise TimeoutError(f"official Redis nodes did not report {expected}")
 
     def docker(self):
-        # Only profiles, resource limits and ownership differ from the formal six-node deployment.
+        # Keep the formal six-node fixture and let Redis CLI form the isolated cluster.
         formal = self.context.root.parents[1] / "deploy/docker/docker-compose.yaml"
         with tempfile.TemporaryDirectory(
             prefix="redis-recovery-", dir=self.context.root / ".runtime"
@@ -106,10 +103,12 @@ class RedisRecovery:
                     f"  {name}:",
                     "    networks: !override [default]",
                     "    mem_limit: 64m",
-                    "    cpus: '0.1'",
+                    "    healthcheck: {disable: true}",
                     "    labels:",
                     f"      io.sigbot.run_id: {self.context.run_id}",
                 ]
+                if name == self.services[0]:
+                    lines += ["    environment:", "      REDIS_CLUSTER_CREATOR: 'no'"]
             lines += ["networks:", "  worker:", f"    name: {self.project}-unused"]
             override.write_text("\n".join(lines) + "\n")
             prefix = [
@@ -136,7 +135,21 @@ class RedisRecovery:
                     ]
                 )
                 ids = [self.run(prefix + ["ps", "-q", name]) for name in self.services]
-                self.ready(ids)
+                self.ready(ids, "PING", expected="PONG")
+                self.run(
+                    [
+                        "exec",
+                        ids[0],
+                        "redis-cli",
+                        "--cluster",
+                        "create",
+                        *(f"{name}:6379" for name in self.services),
+                        "--cluster-replicas",
+                        "1",
+                        "--cluster-yes",
+                    ]
+                )
+                self.ready(ids, "CLUSTER", "INFO", expected="cluster_state:ok")
                 before = []
                 network = self.project + "_default"
                 for cid in ids:
@@ -202,7 +215,7 @@ class RedisRecovery:
                         ]
                     )
                 self.run(["start", *ids])
-                self.ready(ids)
+                self.ready(ids, "CLUSTER", "INFO", expected="cluster_state:ok")
                 after = []
                 for index, cid in enumerate(ids):
                     doc = json.loads(self.run(["inspect", cid]))[0]

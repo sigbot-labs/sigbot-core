@@ -11,7 +11,7 @@ Kubernetes 用例显式安装独立的 Authguard 中间件 Release；Docker 运�
 唯一 `web` 场景在一个全新浏览器会话中，经 HTTPS Gateway 访问 Sigbot 与 Authguard，
 使用前序场景产生的真实业务事实。验收 Overview、行情/新闻、连接、Workflow 事件、通知、Worker，
 以及五节点配置保存/重开、实际启停请求和模式冲突拒绝。
-Authguard 2.3.7 通过同源 Envoy 加载 ESM Module Federation remote；Shadow DOM 与 MemoryRouter 拥有管理区域，Sigbot 保留 Header 和工作区状态。侧栏、个人菜单激活同一访问管理路由。
+AuthGuard 6.2.0 通过同源 Envoy 加载 ESM Module Federation remote；Shadow DOM 与 MemoryRouter 拥有管理区域，Sigbot 保留 Header 和工作区状态。侧栏、个人菜单激活同一访问管理路由。
 Paper/Live、ZH/EN、白天/暗夜、Access Management 和管理凭据均位于个人菜单；
 凭据仅在内存中保存并以密码框输入，登录不会自动授予 IAM 权限。
 浏览器不拦截 API，全部截图集中在 `reports/<UTC时间>/web/`。
@@ -116,7 +116,7 @@ case 已直接位于 `use-cases/marketpulse-autonomy-quantification/`，移除�
 
 使用 `--reuse-build` 前，需通过 `make build-image` 准备正式镜像、`make case-images` 准备边界镜像，通过 `make build-rust CARGO_ARGS=--all-targets` 准备集成测试二进制。仅执行 `--scenario infrastructure --render-only` 时无需部署中间件或提供凭据。Kubernetes 使用独立中间件和 Secret namespace，宿主机转发端口为 Docker 端口 + 10000，不借用 Docker 中间件；Kafka 区分内部与宿主机 verifier 监听地址。完整实际验收状态以本次新报告为准，不能沿用旧报告结论。
 
-ARM 引擎运行规定的 amd64 broker 镜像时，case 使用 Erlang `+JMsingle true`（OTP #10355）以及 1 GiB broker 内存上限；原生 amd64 保持正常 JIT 映射。普通部署只重建本 case 拥有的资源；`--reuse-environment` 在连接数据库前校验归属。构建与镜像传输的 `--build-timeout` 和场景的 `--timeout` 分开计时。
+ARM 引擎运行 amd64 EMQX 镜像时，case 使用 Erlang `+JMsingle true`（OTP #10355）以及 1 GiB broker 内存上限。要在 ARM 上原生运行 EMQX 或 Kafka，可将 `EMQX_PLATFORM` 或 `KAFKA_PLATFORM` 设为 `linux/arm64`，并将对应的 `EMQX_IMAGE` 或 `KAFKA_IMAGE` 指向已验证的官方 arm64 镜像。普通部署只重建本 case 拥有的资源。使用 `--reuse-environment` 时，case 会在连接数据库前校验归属。构建与镜像传输的 `--build-timeout` 和场景的 `--timeout` 分开计时。
 
 完整矩阵结果、镜像身份和浏览器截图统一见[带日期的验收记录](../../docs/development/handover.md#acceptance)。定向复验和历史结果仅适用于各自记录的源码与场景范围。
 
@@ -131,7 +131,7 @@ TimescaleDB 的验收端口转发走 Kubernetes API 的 TLS 隧道；Pod 回环�
 
 个人菜单组合官方 LanguageMenuItem、ThemeMenuItem、AccessManagementMenuItem、ApiTokenMenuItem 与 SignOutMenuItem。Sigbot 拥有菜单容器、Paper/Live 确认、导航和会话清理；首次菜单或页面激活前不加载 remote。受控属性与回调同步语言/主题，菜单专属 Shadow 样式保留中文/英文子集与图标主题，未复制上游控件。
 
-Chart 与官方 AuthN/AuthZ/Web 镜像固定为 2.3.7。远程入口为
+Chart 与官方 AuthN/AuthZ/Web 镜像固定为 4.0.2。远程入口为
 /auth/assets/authguard-remoteEntry.js，管理 API 使用 /auth/management/api/*，
 业务 /api/* 仍归 Sigbot。Host 的 React / React DOM 对齐 19.3.0 单例，
 使用 @module-federation/vite 1.25.0 和 loaded-first 共享策略。
@@ -139,4 +139,4 @@ Chart 与官方 AuthN/AuthZ/Web 镜像固定为 2.3.7。远程入口为
 个人菜单宽 240px；两种语言均显示 中文 | EN，主题按钮仅显示图标并保留可访问名称。
 模块联邦验收仍由 runner.py --scenario web 执行，截图归本轮时间戳报告。
 
-业务 Chart 以 `authguard-middleware` 别名固定 `authguard-charts`，默认 `enabled=false`。Kubernetes 用例分别拥有 `sigbot-authguard` 和 `sigbot` 两个 Helm Release，普通业务升级不会升级或删除 IAM。用户使用 Authorization Code + S256 PKCE；显式的 mock 身份目录按 Workflow 提供独立 WORKLOAD 候选，真实 Authguard 物化 UUID v7 身份并应用授权，再由固定版本的官方 Python SDK 使用 `private_key_jwt` 获取短期凭据。用例生成的私钥仅保存在 owner-only 私有 runtime；两类业务 token 都从 `/auth/oidc/token` 获取。
+业务 Chart 在 `authguard.server` 下固定 AuthGuard，默认关闭服务端与应用集成。Kubernetes 用例分别拥有 `sigbot-authguard` 和 `sigbot` 两个 Helm Release，普通业务升级不会升级或删除 IAM。本地用户通过管理员邀请、账号激活与强制 TOTP 入驻，再使用 Authorization Code + S256 PKCE；独立用例保持公开注册、SMTP、Turnstile 关闭。显式的 mock 身份目录按 Workflow 提供独立 WORKLOAD 候选，真实 Authguard 物化 UUID v7 身份并应用授权，再由固定版本的官方 Python SDK 使用 `private_key_jwt` 获取短期凭据。用例生成的私钥保存在 owner-only 私有 runtime，只向 Datafeed 挂载；官方 Rust SDK 自动刷新令牌，并通过同一受保护 Gateway 发起内部 HTTPS/WSS 调用，由已有平台 API 统一拥有 Ingest/Relay。两类业务 token 都从 `/auth/oidc/token` 获取。

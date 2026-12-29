@@ -1,7 +1,10 @@
 x-authguard: &authguard
   image: ${AUTHGUARD_IMAGE:?select Authguard image}
-  env_file: ['${MARKETPULSE_AUTHGUARD_ENV:?prepare Authguard credentials}']
-  volumes: ['${MARKETPULSE_AUTHGUARD_DIRECTORY:?prepare Authguard runtime}/authguard.yaml:/etc/authguard/authguard.yaml:ro']
+  environment: &authguard-env
+    SSL_CERT_FILE: /tmp/authguard-ca.crt
+  volumes:
+    - &authguard-config ${MARKETPULSE_AUTHGUARD_DIRECTORY:?prepare Authguard runtime}/authguard.yaml:/etc/authguard/authguard.yaml:ro
+    - &authguard-ca ${MARKETPULSE_AUTHGUARD_DIRECTORY:?prepare Authguard runtime}/ca.crt:/tmp/authguard-ca.crt:ro
   mem_limit: 256m
   cpus: '0.5'
   read_only: true
@@ -19,63 +22,111 @@ x-redis: &redis
     REDISCLI_AUTH: ${AUTHGUARD__CACHE__REDIS__PASSWORD:?required}
     REDIS_NODES: sigbot-redis-cluster sigbot-redis-cluster-1 sigbot-redis-cluster-2
     REDIS_CLUSTER_REPLICAS: '0'
+    REDIS_CLUSTER_PREFERRED_ENDPOINT_TYPE: hostname
+    REDIS_TLS_ENABLED: 'yes'
+    REDIS_TLS_PORT: '6379'
+    REDIS_TLS_AUTH_CLIENTS: 'no'
+    REDIS_TLS_CERT_FILE: /certs/tls.crt
+    REDIS_TLS_KEY_FILE: /certs/tls.key
+    REDIS_TLS_CA_FILE: /certs/ca.crt
     REDIS_AOF_ENABLED: 'no'
+  volumes: ['${MARKETPULSE_AUTHGUARD_DIRECTORY}/redis_cluster:/certs:ro']
   mem_limit: 128m
   cpus: '0.3'
   platform: linux/amd64
   healthcheck:
-    test: [CMD-SHELL, 'redis-cli cluster info | grep -q cluster_state:ok']
+    test: [CMD-SHELL, 'redis-cli --tls --cacert /certs/ca.crt -h "$$HOSTNAME" cluster info | grep -q cluster_state:ok']
     interval: 5s
     timeout: 5s
     retries: 40
 services:
   sigbot-authguard:
     <<: *authguard
+    environment:
+      <<: *authguard-env
+      AG_RUNTIME_CONFIG_ENV_FILE: /run/secret/authguard/authz.env
+    volumes:
+      - *authguard-config
+      - *authguard-ca
+      - ${MARKETPULSE_AUTHGUARD_DIRECTORY}/authz.env:/run/secret/authguard/authz.env:ro
     command: [--config, /etc/authguard/authguard.yaml, authz]
     ports: ['127.0.0.1:18485:9090', '127.0.0.1:18489:8080']
   sigbot-authguard-authn:
     <<: *authguard
+    environment:
+      <<: *authguard-env
+      AG_RUNTIME_CONFIG_ENV_FILE: /run/secret/authguard/authn.env
+    volumes:
+      - *authguard-config
+      - *authguard-ca
+      - ${MARKETPULSE_AUTHGUARD_DIRECTORY}/authn.env:/run/secret/authguard/authn.env:ro
     command: [--config, /etc/authguard/authguard.yaml, authn]
     ports: ['127.0.0.1:18484:8082']
   sigbot-authguard-web:
     image: ${AUTHGUARD_WEB_IMAGE:?select Authguard Web image}
-    volumes: ['${MARKETPULSE_AUTHGUARD_THEME_DIRECTORY:?prepare Authguard theme}:/usr/share/nginx/html/assets/themes/custom:ro']
+    volumes:
+      - ${MARKETPULSE_AUTHGUARD_THEME_DIRECTORY:?prepare Authguard theme}:/usr/share/nginx/html/assets/themes/custom:ro
+      - ${MARKETPULSE_AUTHGUARD_DIRECTORY}/web:/etc/authguard/tls:ro
     ports: ['127.0.0.1:18486:8080']
     mem_limit: 96m
     cpus: '0.3'
     platform: linux/amd64
   sigbot-postgresql:
     image: ${POSTGRES_IMAGE:?select PostgreSQL image}
+    entrypoint: [/bin/bash, -ec]
+    command:
+      - |
+        install -m 600 /certs/tls.key /tmp/postgresql-tls.key
+        export POSTGRESQL_TLS_KEY_FILE=/tmp/postgresql-tls.key
+        exec /opt/bitnami/scripts/postgresql/entrypoint.sh /opt/bitnami/scripts/postgresql/run.sh
     environment:
+      POSTGRESQL_ENABLE_TLS: 'yes'
+      POSTGRESQL_EXTRA_FLAGS: -c ssl_groups=secp256r1
+      POSTGRESQL_TLS_CERT_FILE: /certs/tls.crt
+      POSTGRESQL_TLS_KEY_FILE: /certs/tls.key
       POSTGRESQL_USERNAME: authguard
       POSTGRESQL_DATABASE: authguard
       POSTGRESQL_PASSWORD: ${AUTHGUARD__STORAGE__POSTGRES__PASSWORD:?required}
       POSTGRESQL_POSTGRES_PASSWORD: ${AUTHGUARD__STORAGE__POSTGRES__PASSWORD:?required}
-    volumes: [authguard-postgres:/bitnami/postgresql]
+    volumes: [authguard-postgres:/bitnami/postgresql, '${MARKETPULSE_AUTHGUARD_DIRECTORY}/postgresql:/certs:ro']
     mem_limit: 256m
     cpus: '0.5'
     platform: linux/amd64
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -h "$$HOSTNAME" -U authguard -d authguard']
+      test: [CMD-SHELL, 'pg_isready -h "$$HOSTNAME" -U authguard -d authguard -t 10']
       interval: 5s
-      timeout: 5s
+      timeout: 15s
+      start_period: 5m
       retries: 30
   sigbot-redis-cluster:
     <<: *redis
+    hostname: sigbot-redis-cluster
     environment:
       <<: *redis-env
       REDIS_CLUSTER_CREATOR: 'yes'
+      REDIS_CLUSTER_ANNOUNCE_HOSTNAME: sigbot-redis-cluster
   sigbot-redis-cluster-1:
     <<: *redis
+    hostname: sigbot-redis-cluster-1
+    environment:
+      <<: *redis-env
+      REDIS_CLUSTER_ANNOUNCE_HOSTNAME: sigbot-redis-cluster-1
   sigbot-redis-cluster-2:
     <<: *redis
+    hostname: sigbot-redis-cluster-2
+    environment:
+      <<: *redis-env
+      REDIS_CLUSTER_ANNOUNCE_HOSTNAME: sigbot-redis-cluster-2
   sigbot-gateway:
+    networks:
+      default:
+        aliases: [sigbot.e2e.test]
     image: ${ENVOY_PROXY_IMAGE:?select Envoy image}
     command: [-c, /etc/envoy/envoy.yaml, --log-level, warning]
     volumes:
       - ${MARKETPULSE_AUTHGUARD_DIRECTORY:?prepare Envoy runtime}/envoy.yaml:/etc/envoy/envoy.yaml:ro
-      - ${MARKETPULSE_AUTHGUARD_DIRECTORY:?prepare TLS}:/tls:ro
-    ports: ['127.0.0.1:18443:8443']
+      - ${MARKETPULSE_AUTHGUARD_DIRECTORY:?prepare TLS}/gateway:/tls:ro
+    ports: ['127.0.0.1:18443:18443', '127.0.0.1:18080:8080']
     mem_limit: 256m
     cpus: '0.5'
     platform: linux/amd64

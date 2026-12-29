@@ -2,6 +2,8 @@
 
 日期：2026-12-01。本文是待实施的改造契约，不将现有 CRUD、Handler 集成测试或旧 E2E 结果作为新物理隔离架构的完成证明。项目尚未上线，本次直接切换新结构，不提供旧部署、旧接口或旧 Redis 数据的兼容工具。
 
+2026-12-29 更新：信任域已确认采用统一 Authguard 签发与策略中心、各租户 Envoy 和 API 固定租户绑定。当前集成为 Authguard **6.2.0**，官方 SDK 固定提交 `5d10a4a97fd90ace4bd940ca8cca246f331a0f25`。原生 OIDC WORKLOAD `client_credentials` + `private_key_jwt`、SDK 内存缓存和 single-flight 续约已接入并通过 Docker E2E；工作负载私钥只留在对应业务 Pod。下文 2.3.2 的能力分析及新增机器认证端点建议保留为历史记录，不再作为上游待交付项；继续实施时复用现有官方 SDK，不新增 Sigbot issuer 或第二身份提供方。独立 Tenant API 与九组件数据库路径迁移仍未完成，不能由本轮 IAM 验收推导完成。
+
 ## 1. 目标与必要改动边界
 
 平台入口统一命名 `SigbotPlatformApiServer`；每个租户运行一个独立部署、可多副本的 `SigbotTenantApiServer`。API 加九组件组成十种服务角色，不要求恰好十个 Pod，也不为每个 Workflow 再复制一套 API。所有 Workflow 共用本租户受授权的 API、存储和中间件。
@@ -74,9 +76,9 @@ src/cmd/src/startup/component/api.rs
 
 平台 Tenant 目录是平台资源；租户业务库若因外键需要本租户身份行，由 Tenant API 的受控初始化创建。不能让平台直接写入租户数据库来维持这类引用。
 
-## 3. Authguard 2.3.2 能力事实
+## 3. Authguard 2.3.2 能力事实（历史记录）
 
-已核对当前锁定的 SDK 提交 `56f00ee51a33136dae7e83beba558cdbf05c4a85` 及本地 Authguard 的 `v2.3.2` 源码：
+当时核对的 SDK 提交为 `56f00ee51a33136dae7e83beba558cdbf05c4a85`，对应 Authguard 的 `v2.3.2` 源码：
 
 - AuthN 签发 RS256 canonical JWT，包含 issuer、audience、principal、kind、iat/exp；签名私钥只由 AuthN 持有。
 - Gateway 验证 canonical JWT，AuthZ 根据请求方法/路径/主体判断授权，再向后端传递短期签名 context 或 opaque scope token；官方 Rust SDK 验证/解析后端上下文。
@@ -104,6 +106,8 @@ src/cmd/src/startup/component/api.rs
 客户端凭据不能授予用户委托权限。如果以后改用标准 token exchange，权限必须是用户权限、调用服务权限和目标租户权限的交集，并由 Authguard 签发，而不是 Sigbot 自签一个包含 principal_id 的 Header。现阶段不实现假 OBO。
 
 ## 5. 10 分钟与自动续约
+
+本节机器身份提供方与新增 `/auth/token` 的建议属于 2.3.2 时的方案；6.2.0 已使用原生 OIDC `private_key_jwt` 和官方 SDK 实现，见文首更新。以下权限、过期和写操作重试边界仍需在独立 Tenant API 中验收。
 
 “10 分钟 token”与“鉴权结果缓存 10 分钟”是两回事。本方案将 WORKLOAD canonical JWT 的目标有效期设为 600 秒；实际缓存有效期不得超过响应 expiresIn/JWT exp 或源凭据有效期。当前 AuthN TTL 为实例级，若浏览器和机器需要不同 TTL，则是 Authguard 必须补齐的按客户端能力，不能通过缓存延长短 token。
 
@@ -162,7 +166,8 @@ AuthZ 仍逐请求执行；SDK access context 保持秒级短期。任何缓存�
 
 完成标准：平台及九组件没有租户业务库凭据；没有平台直接执行租户 Handler/DAO 的 API 旁路；两个物理租户的相同资源 ID 不串读写；伪造身份/tenant/env/node 被拒绝；JWT 续约不改变 Principal 和 Grant；版本冲突、超时、重试和重启不破坏账务/Checkpoint/Outbox 原子性。
 
-## 9. 仍需明确的两个部署契约
+## 9. 已确认的部署契约与剩余问题
 
-1. Authguard 信任域：推荐统一 issuer/策略中心、租户 Envoy 和固定服务器绑定。若选择每租户独立 issuer，则要先补齐正式的身份联邦/降权交换契约，不能直接复制平台签名密钥。
-2. WORKLOAD 的真实信任来源：接入现有 OIDC/机器身份服务，还是先向 Authguard 交付原生 WORKLOAD client-credentials；另需明确 Logger 私有 SQLite WAL 是否属于允许的本地 spool。前者决定机器认证接线，后者决定是否确需改动日志耐久实现；都不能用占位成功路径替代。
+1. Authguard 信任域已确认：统一 issuer/策略中心、各租户 Envoy 和 API 固定租户绑定，不向租户分发签发私钥。
+2. WORKLOAD 使用 Authguard 6.2.0 原生 OIDC 客户端及 `private_key_jwt`，每个参与服务独立注册并绑定最小角色；续约复用官方 SDK。
+3. 仍需明确 Logger 私有 SQLite WAL 是否允许作为本地 spool；这决定是否需要改动日志耐久实现，不影响已确认的 IAM 接线。

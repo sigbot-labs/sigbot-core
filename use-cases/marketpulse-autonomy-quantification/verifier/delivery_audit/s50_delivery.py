@@ -1,5 +1,6 @@
 from util.process import E2EProcessHelper
 import os
+from pathlib import Path
 import psycopg
 from verifier.workflow_configuration.runtime import ProductServices
 import json
@@ -102,40 +103,27 @@ class E2ES50DeliveryVerifier(BaseVerifier):
                 ),
             ).fetchall()
         assert rows, "actual Exporter did not commit a Kafka checkpoint"
-        output = BaseVerifier.middleware_exec(
+        prefix = f"{context.config['scope']['env']}/{context.config['scope']['tenant_id']}/{run_id}/5/"
+        consumer = E2EProcessHelper.execute(
             context,
-            "kafka",
-            [
-                "env",
-                "KAFKA_HEAP_OPTS=-Xmx128m",
-                "/opt/kafka/bin/kafka-console-consumer.sh",
-                "--bootstrap-server",
-                "kafka:9092",
-                "--topic",
-                "marketpulse-runtime",
-                "--from-beginning",
-                "--timeout-ms",
-                "10000",
-                "--max-messages",
-                "100",
-            ],
-            allow_exit_codes=(0, 1),
+            "sigbot-exporter",
+            "export_delivery",
+            ["runtime_exports_are_visible_in_kafka"],
+            {
+                "MARKETPULSE_KAFKA_BROKERS": context.endpoint("kafka"),
+                "MARKETPULSE_KAFKA_EXPORT_KEY_PREFIX": prefix,
+            },
         )
-        records = []
-        for line in output.splitlines():
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            expected = f"{context.config['scope']['env']}/{context.config['scope']['tenant_id']}/{run_id}/5/"
-            if record.get("key", "").startswith(expected):
-                records.append(record)
-        assert records and all(
-            record["rows"] and record["range"] == "Trades!A2:B2" for record in records
-        ), "real Kafka has no export from this run"
+        marker = "MARKETPULSE_KAFKA_RECORDS="
+        records = next(
+            json.loads(line.split(marker, 1)[1])
+            for line in Path(consumer["evidence"]).read_text().splitlines()
+            if marker in line
+        )
         return {
             "service": service,
             "checkpoints": rows,
             "kafka_records": records,
+            "consumer": consumer,
             "scope": "real Kafka service; no Google Sheets acceptance",
         }

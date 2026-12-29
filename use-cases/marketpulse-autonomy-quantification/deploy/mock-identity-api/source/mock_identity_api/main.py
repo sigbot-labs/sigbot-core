@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import re
+import ssl
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -67,7 +68,11 @@ class IdentityDirectoryHandler(BaseHTTPRequestHandler):
 class MockIdentityService:
     @staticmethod
     def main():
-        ThreadingHTTPServer(("0.0.0.0", 8080), IdentityDirectoryHandler).serve_forever()
+        server = ThreadingHTTPServer(("0.0.0.0", 8080), IdentityDirectoryHandler)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain("/etc/identity/tls/tls.crt", "/etc/identity/tls/tls.key")
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        server.serve_forever()
 
 
 if __name__ == "__main__":

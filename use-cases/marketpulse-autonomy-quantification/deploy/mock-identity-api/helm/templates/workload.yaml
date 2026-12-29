@@ -23,11 +23,22 @@ spec:
           env:
             - name: MARKETPULSE_MOCK_TOKEN
               valueFrom: {secretKeyRef: {name: {{ .Values.existingSecret }}, key: token}}
-            - {name: MARKETPULSE_PUBLIC_URL, value: "http://{{ .Release.Name }}:8080"}
+            - {name: MARKETPULSE_PUBLIC_URL, value: "https://{{ .Release.Name }}:8080"}
+          volumeMounts: [{name: tls, mountPath: /etc/identity/tls, readOnly: true}]
           resources: {{ toYaml .Values.resources | nindent 12 }}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-          readinessProbe: {httpGet: {path: /healthz, port: http}, initialDelaySeconds: 3}
-          livenessProbe: {httpGet: {path: /healthz, port: http}, initialDelaySeconds: 10}
+          readinessProbe: {httpGet: {path: /healthz, port: http, scheme: HTTPS}, initialDelaySeconds: 3}
+          livenessProbe: {httpGet: {path: /healthz, port: http, scheme: HTTPS}, initialDelaySeconds: 10}
+      volumes: [{name: tls, secret: {secretName: {{ .Release.Name }}-tls}}]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: {{ .Release.Name }}-tls}
+spec:
+  secretName: {{ .Release.Name }}-tls
+  dnsNames: [{{ .Release.Name | quote }}, {{ printf "%s.%s.svc" .Release.Name .Release.Namespace | quote }}]
+  privateKey: {algorithm: RSA, size: 2048, encoding: PKCS8, rotationPolicy: Always}
+  issuerRef: {name: sigbot-pki-ca, kind: Issuer, group: cert-manager.io}
 ---
 apiVersion: v1
 kind: Service

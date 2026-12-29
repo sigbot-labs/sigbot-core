@@ -2,7 +2,7 @@
 use axum::{
     extract::{
         ws::{Message, WebSocket},
-        State, WebSocketUpgrade,
+        OriginalUri, Path, State, WebSocketUpgrade,
     },
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
@@ -14,11 +14,12 @@ use serde_json::{json, Value};
 use sigbot_core::{
     context::{identity::RequestIdentity, state::SigbotState},
     modules::{datafeed::handler::datafeed::DatafeedHandler, messager::handler::messager::MessagerHandler},
-    transport::runtime::{RelayConfirmation, RelayFrame},
+    transport::runtime::{RelayConfirmation, RelayFrame, RuntimeApiClient},
 };
 use sigbot_types::{
     datafeed::event::{DatafeedEvent, DatafeedPublication},
     messager::envelope::{DurableMessage, MessageEnvelope, MessageKind},
+    Uuid,
 };
 use std::{
     sync::Arc,
@@ -34,11 +35,13 @@ pub struct DatafeedHttpApi {
 }
 
 impl DatafeedHttpApi {
-    pub const AUTH_PATH: &'static str = "/internal/datafeed";
+    pub const AUTH_PATH: &'static str = RuntimeApiClient::DATAFEED_PATH;
     pub fn router(state: SigbotState) -> Router {
         Router::new()
             .route(Self::AUTH_PATH, post(Self::ingest))
             .route("/internal/datafeed/relay", get(Self::relay))
+            .route(RuntimeApiClient::DATAFEED_WORKFLOW_PATH, post(Self::ingest))
+            .route(RuntimeApiClient::DATAFEED_WORKFLOW_RELAY_PATH, get(Self::relay))
             .layer(
                 tower_http::trace::TraceLayer::new_for_http()
                     .make_span_with(crate::http::SigbotPlatformApiServer::request_span),
@@ -55,21 +58,17 @@ impl DatafeedHttpApi {
         tracing::warn!(%error, "runtime Datafeed operation failed");
         Self::error(StatusCode::SERVICE_UNAVAILABLE, "Datafeed operation could not commit")
     }
-    async fn authorize(&self, headers: &HeaderMap) -> Result<RequestIdentity, Failure> {
-        let token = headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or_else(|| Self::error(StatusCode::UNAUTHORIZED, "service credential required"))?;
+    async fn authorize(&self, headers: &HeaderMap, method: &Method, path: &str) -> Result<RequestIdentity, Failure> {
         self.state
             .authguard
-            .authenticate_bearer(token, &Method::POST, Self::AUTH_PATH)
+            .authenticate(headers, method, path)
             .await
             .map_err(|_| Self::error(StatusCode::UNAUTHORIZED, "invalid service credential"))
     }
     async fn publication(
         &self,
         identity: &RequestIdentity,
+        route_workflow: Option<Uuid>,
         message: DurableMessage<Value>,
     ) -> Result<(DurableMessage<Value>, String), Failure> {
         message
@@ -78,6 +77,9 @@ impl DatafeedHttpApi {
         let workflow = message
             .workflow_id
             .ok_or_else(|| Self::error(StatusCode::BAD_REQUEST, "workflow required"))?;
+        if route_workflow.is_some_and(|route| route != workflow) {
+            return Err(Self::error(StatusCode::FORBIDDEN, "workflow scope denied"));
+        }
         identity
             .require_tenant(message.scope.tenant_id)
             .and_then(|_| identity.require_workflow(&message.scope.env, Some(workflow)))
@@ -108,11 +110,13 @@ impl DatafeedHttpApi {
     }
     async fn ingest(
         State(api): State<Self>,
+        OriginalUri(uri): OriginalUri,
+        workflow: Option<Path<Uuid>>,
         headers: HeaderMap,
         Json(message): Json<DurableMessage<Value>>,
     ) -> Result<Json<DatafeedEvent>, Failure> {
-        let identity = api.authorize(&headers).await?;
-        let (message, producer) = api.publication(&identity, message).await?;
+        let identity = api.authorize(&headers, &Method::POST, uri.path()).await?;
+        let (message, producer) = api.publication(&identity, workflow.map(|Path(id)| id), message).await?;
         let event: DatafeedEvent = serde_json::from_value(message.payload)
             .map_err(|_| Self::error(StatusCode::BAD_REQUEST, "invalid data event"))?;
         if event.event_time != message.event_time || event.available_time != message.available_time {
@@ -140,10 +144,13 @@ impl DatafeedHttpApi {
     }
     async fn relay(
         State(api): State<Self>,
+        OriginalUri(uri): OriginalUri,
+        workflow: Option<Path<Uuid>>,
         headers: HeaderMap,
         upgrade: WebSocketUpgrade,
     ) -> Result<Response, Failure> {
-        let identity = api.authorize(&headers).await?;
+        let identity = api.authorize(&headers, &Method::GET, uri.path()).await?;
+        let route_workflow = workflow.map(|Path(id)| id);
         let permit = api
             .streams
             .clone()
@@ -156,7 +163,7 @@ impl DatafeedHttpApi {
             .on_upgrade(move |mut socket| {
                 async move {
                     let _permit = permit;
-                    if let Err(error) = api.relay_pending(&identity, &mut socket).await {
+                    if let Err(error) = api.relay_pending(&identity, route_workflow, &mut socket).await {
                         tracing::warn!(%error,"runtime relay ended before confirmation");
                         let _ = socket.send(Message::Close(None)).await;
                     }
@@ -165,7 +172,12 @@ impl DatafeedHttpApi {
             })
             .into_response())
     }
-    async fn relay_pending(&self, identity: &RequestIdentity, socket: &mut WebSocket) -> anyhow::Result<()> {
+    async fn relay_pending(
+        &self,
+        identity: &RequestIdentity,
+        route_workflow: Option<Uuid>,
+        socket: &mut WebSocket,
+    ) -> anyhow::Result<()> {
         let first = tokio::time::timeout(Duration::from_secs(5), socket.recv())
             .await?
             .ok_or_else(|| anyhow::anyhow!("relay identity required"))??;
@@ -173,7 +185,7 @@ impl DatafeedHttpApi {
             anyhow::bail!("relay identity must be JSON text")
         };
         let (message, producer) = self
-            .publication(identity, serde_json::from_str(&first)?)
+            .publication(identity, route_workflow, serde_json::from_str(&first)?)
             .await
             .map_err(|error| anyhow::anyhow!("relay identity rejected: {}", error.0))?;
         let handler = MessagerHandler::new(self.state.postgres_pool().await?);

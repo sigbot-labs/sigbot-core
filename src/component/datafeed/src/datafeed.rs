@@ -73,11 +73,7 @@ impl PersistedDatafeedIngestor {
             api.enabled,
             "Datafeed requires the internal API; database fallback is disabled"
         );
-        let client = RuntimeApiClient::new(
-            &api.endpoint,
-            config.secrets.require(&api.token_secret)?,
-            Duration::from_secs(api.timeout_seconds),
-        )?;
+        let client = RuntimeApiClient::new(&api.endpoint, Duration::from_secs(api.timeout_seconds))?;
         Self::configured(properties, provider, DatafeedPersistence::Api(client))
     }
 

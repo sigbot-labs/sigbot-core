@@ -65,11 +65,15 @@ pub enum WorkerConfiguration {
         network: String,
         environment_file: String,
         #[serde(default)]
+        workload_identity_volume: String,
+        #[serde(default)]
         log_volume_prefix: String,
     },
     Kubernetes {
         namespace: String,
         runtime_secret: String,
+        #[serde(default)]
+        workload_identity_secret: String,
         runtime_config_map: String,
         service_account: String,
         #[serde(default = "WorkerConfiguration::default_secret_revision")]
@@ -80,6 +84,8 @@ pub enum WorkerConfiguration {
         egress_cidrs: Vec<String>,
         #[serde(default)]
         egress_ports: Vec<u16>,
+        #[serde(default)]
+        host_aliases: BTreeMap<String, Vec<String>>,
     },
 }
 

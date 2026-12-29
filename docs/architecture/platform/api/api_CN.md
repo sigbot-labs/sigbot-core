@@ -153,23 +153,14 @@ HTTP、A2A 共用同一 Handler 与授权规则；mcpfather 生成的外部 MCP 
 ### 已验证的请求上下文
 
 Sigbot 只接受官方 SDK 验证且有时效的身份。适配固定到 `authguard-sdk-rust`
-提交 `8cbce778d9a09c584bc3ff842340758f000eaddf`；通过 `AuthguardAuthzClient` 为选定的
-Resolver 创建 action-bound HTTP filter，拒绝冲突的凭据 Header。`HeaderAccessContextResolver`
+提交 `5d10a4a97fd90ace4bd940ca8cca246f331a0f25`；通过 `AuthguardAuthzClient` 为选定的
+Resolver 创建 action-bound HTTP filter，并绑定 `for_application("sigbot")`，校验 AuthZ 重签 JWT 的签名、issuer、audience、origin、过期时间与主体，再要求相同主体的授权上下文；拒绝冲突 Header。业务 Secret 只提供上下文 HMAC 密钥与 `AUTHGUARD__SDK__AUTHZ__TOKEN_PUBLIC_KEY_BASE64`。`HeaderAccessContextResolver`
 验证 HMAC 和有效期，`GrpcAccessContextResolver` 解析不透明 Scope Token。每次请求的
 `RequestIdentity` 放在 Axum Extensions 并显式传给 Handler，不调用 SDK 的 thread-local API。
 
-强类型 `authguard.provider` 为 `signed_header` 或 `grpc`；`service`、`partition`、
-`region`、`read_action`、`write_action` 将身份绑定到具体请求。默认资源为
-`urn:iam:default:sigbot:global:<tenant>:<去掉前导斜杠的请求路径>`，GET/HEAD 使用
-`sigbot:read`，其余方法使用 `sigbot:write`；Gateway Policy 必须匹配。
-`x-sigbot-tenant-id` 如存在必须等于签名租户；Deny 优先，未签名 Header 不能建立信任。
+`authguard.enabled` 启用 IAM。Sigbot 将签名操作和 Policy 方法绑定到请求，并解析 v6 资源 `urn:iam:default:sigbot:<tenant-uuid>:<router-relative-path>`。请求提供 `x-sigbot-tenant-id` 时必须等于签名资源类型。业务层校验部署环境及 Policy 中的租户和 Workflow 条件。
 
-Signed Header 通过 Secret 与 Authguard AuthZ 共享
-`AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY`；gRPC 使用 SDK 的
-`AUTHGUARD_GRPC_TARGET`、`AUTHGUARD_GRPC_TLS`，后端网络仅允许 Gateway/工作负载。
-API 没有有效 Verifier 配置就拒绝监听；纯 Worker 无 Verifier 时安装 deny-all Provider，
-不需要 Gateway 签名密钥。业务租户密钥托管另需 `SIGBOT_SYSTEM_MASTER_KEY`，无默认密钥或
-JWT Secret 回退，Chart 不保存明文值。
+`authguard.provider` 可配置 `signed_header` 或 `grpc`。前者使用与 AuthZ 共享的上下文 HMAC Secret，后者使用 SDK 的 Scope 服务和 TLS 配置。独立运行时配置本地租户、环境、主体及 Bearer Secret。租户密钥管理需要 `SIGBOT_SYSTEM_MASTER_KEY`。
 
 领域授权另校验 `environment/<env>/<domain>/<id-or-all>`，创建校验 `new`，Deny 优先。
 有效 Session 不表示能访问全部资源；旧 overview/market/connection/notification Grants
@@ -189,12 +180,9 @@ Workflow 启动事务将图冻结到 `wf_run` 并置为 Controller 待处理状�
 Sigbot 业务 gRPC API、listener 和 protobuf 已删除；Authguard SDK、OTLP 使用各自的中间件协议。
 目前接入 Datafeed Ingest/Relay，其余领域和 Datafeed Query 仍待迁移，见[验收缺口](../../../development/handover.md)。
 
-`services.platform.api.internal` 默认 enabled=true，endpoint=http://127.0.0.1:9000，
-token_secret=runtime_api_token，timeout_seconds=10。
-POST `/internal/datafeed` 提交强类型事件，WebSocket `/internal/datafeed/relay` 交换投递与 broker 确认。
-API 检查 `/internal/datafeed` 写身份、租户/Workflow grant 和冻结活跃 Run 中的 Datafeed 节点。
-凭据由 Secret 提供。Controller 注入已有 HTTP Service 的私网 endpoint；远端 Worker 的 approved
-出口需包含该地址/端口，不额外部署 Service，不添加公开 Gateway route。
+`services.platform.api.internal` 配置开关、namespace、endpoint 与超时。部署时将 endpoint 指向受保护的 HTTPS 业务 Gateway，回环默认值仅用于本地配置占位。Datafeed 工作负载通过 POST `/internal/datafeed/workflows/{workflow_id}` 写入，通过 WebSocket GET `/internal/datafeed/workflows/{workflow_id}/relay` 读取。AuthGuard 角色绑定限定工作负载可访问的路由。API 检查路由与消息的 Workflow ID 一致，再校验租户和 Workflow grant 及冻结活跃 Run 中的 Datafeed 节点。官方 AuthN SDK 读取 `AUTHGUARD__SDK__AUTHN__*`，使用 `private_key_jwt` 获取并自动刷新 canonical token，复用 single-flight 缓存；Gateway 注入重签 JWT 和相同主体的授权上下文。401 只使本次使用的缓存 token 失效，不自动重放写操作。私钥与 CA 文件仅向选定的 Datafeed Worker 挂载，approved egress 放行 Gateway 地址/端口。旧 `internal.token_secret` 已移除。
+
+API Service 在 Gateway TLS 模式声明 `kubernetes.io/wss`，明文模式声明 `kubernetes.io/ws`。Envoy Gateway 因此对该 REST/Relay 混合后端使用已支持的 HTTP/1.1 WebSocket 升级，保留后端证书校验；Authguard gRPC 服务继续使用其独立的 HTTP/2 协议。
 
 Ingest 复用 DurableMessage/DatafeedEvent，一次事务提交事件、投递身份、Checkpoint、Outbox。
 Relay 是有界双向流：API 持有一条待发记录的锁；组件用自己的 MQTT Client 发布，等待 PUBACK

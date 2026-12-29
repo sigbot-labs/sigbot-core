@@ -1,6 +1,6 @@
-{{- if and (index .Values "authguard-middleware").enabled (index .Values "authguard-middleware").theme.files }}
-{{- $files := .Files.Glob (index .Values "authguard-middleware").theme.files }}
-{{- if eq (len $files) 0 }}{{ fail "authguard-middleware.theme.files matched no chart files" }}{{ end }}
+{{- if and .Values.authguard.server.enabled .Values.authguard.server.theme.files }}
+{{- $files := .Files.Glob .Values.authguard.server.theme.files }}
+{{- if eq (len $files) 0 }}{{ fail "authguard.server.theme.files matched no chart files" }}{{ end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

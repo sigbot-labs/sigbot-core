@@ -87,7 +87,7 @@ services:
     extends: {file: ../../../../deploy/docker/docker-compose.yaml, service: emqx}
     environment: {ERL_AFLAGS: "${E2E_EMQX_ERL_AFLAGS:-}"}
     networks: !override [default]
-    platform: linux/amd64
+    platform: ${EMQX_PLATFORM:-linux/amd64}
     profiles: !reset []
     image: ${MARKETPULSE_EMQX_IMAGE:?select the image catalog}
     ports: !override
@@ -143,9 +143,13 @@ services:
     platform: linux/amd64
     profiles: !reset []
     image: ${SIGBOT_WEB_IMAGE:?select the image catalog}
+    environment:
+      SIGBOT_IAM_CONFIG: '{"enabled":true,"applicationId":"sigbot","issuer":"${MARKETPULSE_IAM_ISSUER:?configure AuthGuard Gateway}"}'
     ports: !override
       - 127.0.0.1:15173:8080
-    volumes: !reset []
+    volumes: !override ['${MARKETPULSE_AUTHGUARD_DIRECTORY}/business-web:/etc/sigbot/tls:ro']
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --cacert, /etc/sigbot/tls/ca.crt, 'https://web:8080/healthz']
     mem_limit: 128m
     cpus: '0.5'
   sigbot-migrate:
@@ -174,15 +178,19 @@ services:
     env_file: !override ["${MARKETPULSE_PLATFORM_ENV:?initialize the case environment}"]
     environment:
       SIGBOT__STORAGE__POSTGRES__HOST: postgres
+      SIGBOT__SERVER__TLS__CERTIFICATE_FILE: /etc/sigbot/tls/tls.crt
+      SIGBOT__SERVER__TLS__PRIVATE_KEY_FILE: /etc/sigbot/tls/tls.key
       SIGBOT__MGMT__OTEL__ENABLED: 'true'
       SIGBOT__MGMT__OTEL__ENDPOINT: http://jaeger:4317
-      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://sigbot-api:9000
+      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: https://sigbot.e2e.test:18443
     ports: !override ['127.0.0.1:${MARKETPULSE_PLATFORM_PORT:-19470}:9000']
     depends_on: !override
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
     networks: !override [default]
-    volumes: !override ['../../.runtime/platform.yaml:/app/config/sigbot.yaml:ro']
+    volumes: !override
+      - ../../.runtime/platform.yaml:/app/config/sigbot.yaml:ro
+      - ${MARKETPULSE_AUTHGUARD_DIRECTORY}/business-api:/etc/sigbot/tls:ro
     mem_limit: 512m
     cpus: '0.5'
   sigbot-controller:
@@ -197,7 +205,7 @@ services:
       SIGBOT__SERVICES__PLATFORM__CONTROLLER__DISCOVERY__ADVERTISE_ENDPOINT: http://sigbot-controller:9091
       SIGBOT__AUTHGUARD__SERVICE_ENV: ${MARKETPULSE_CONTROLLER_ENV:-e2e-platform}
       SIGBOT__STORAGE__POSTGRES__HOST: postgres
-      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: http://sigbot-api:9000
+      SIGBOT__SERVICES__PLATFORM__API__INTERNAL__ENDPOINT: https://sigbot.e2e.test:18443
       SIGBOT__SERVICES__PLATFORM__CONTROLLER__WORKERS__ENABLED: 'true'
       SIGBOT__MGMT__OTEL__ENABLED: 'true'
       SIGBOT__MGMT__OTEL__ENDPOINT: http://jaeger:4317

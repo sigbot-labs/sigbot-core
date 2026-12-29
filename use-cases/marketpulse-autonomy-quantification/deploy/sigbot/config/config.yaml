@@ -2,12 +2,11 @@ endpoints:
   twitter: http://127.0.0.1:18481
   truthsocial: http://127.0.0.1:18482
   openai: http://127.0.0.1:18483
-  api: http://127.0.0.1:19480
   web: http://127.0.0.1:15173
   kafka: 127.0.0.1:19092
-  authguard_authn: http://127.0.0.1:18484
-  authguard_api: http://127.0.0.1:18485
-  authguard_web: http://127.0.0.1:18486
+  authguard_authn: https://127.0.0.1:18484
+  authguard_api: https://127.0.0.1:18485
+  authguard_web: https://127.0.0.1:18486
   authguard_grpc: 127.0.0.1:18489
   market: http://127.0.0.1:18487
   policy: https://127.0.0.1:18488
@@ -84,7 +83,7 @@ deployment:
     values_files:
     - deploy/sigbot/config/values-override.yaml
     - .runtime/authguard-values.yaml
-    - deploy/sigbot/config/authguard-middleware-values.yaml
+    - deploy/sigbot/config/authguard-server-values.yaml
   - directory: sigbot
     release: sigbot
     images:

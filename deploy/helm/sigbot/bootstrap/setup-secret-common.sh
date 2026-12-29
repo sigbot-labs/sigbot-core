@@ -12,7 +12,9 @@ SIGBOT_SECRET_NAME="${SIGBOT_SECRET_NAME:-sigbot-runtime}"
 SIGBOT_SECRET_FILE="${SIGBOT_SECRET_FILE:-${PWD}/sigbot-secrets.env}"
 SIGBOT_WORKER_SECRET_FILE="${SIGBOT_WORKER_SECRET_FILE:-}"
 SIGBOT_AUTHGUARD_SECRET_FILE="${SIGBOT_AUTHGUARD_SECRET_FILE:-}"
-SIGBOT_EXTERNAL_AUTHGUARD=false
+SIGBOT_AUTHGUARD_AUTHN_ENV_FILE="${SIGBOT_AUTHGUARD_AUTHN_ENV_FILE:-}"
+SIGBOT_AUTHGUARD_AUTHZ_ENV_FILE="${SIGBOT_AUTHGUARD_AUTHZ_ENV_FILE:-}"
+SIGBOT_BUNDLED_AUTHGUARD=false
 SIGBOT_SKIP_KUBERNETES_MIRROR="${SIGBOT_SKIP_KUBERNETES_MIRROR:-false}"
 SIGBOT_DRY_RUN=false
 
@@ -26,12 +28,14 @@ print_common_options() {
 Common options:
   --release NAME                Helm release (default: sigbot).
   --namespace NAME              Platform namespace (default: sigbot-system).
-  --authguard-namespace NAME    External IAM namespace (default: platform namespace).
+  --authguard-namespace NAME    Bundled IAM namespace (default: platform namespace).
   --secret-name NAME            Runtime Secret name (default: sigbot-runtime).
   --secret-file PATH            Filled Sigbot env-file.
   --worker-secret-file PATH     Optional controller worker credential env-file.
-  --authguard-secret-file PATH  Required bundled Authguard credential env-file.
-  --external-authguard          Use an independently managed Authguard deployment.
+  --authguard-secret-file PATH  Bundled Authguard PostgreSQL/Redis password env-file.
+  --authguard-authn-env-file PATH  AuthN-owned credential payload.
+  --authguard-authz-env-file PATH  AuthZ-owned credential payload.
+  --bundled-authguard           Require and install the bundled AuthGuard credential files.
   --skip-kubernetes-mirror      Do not mirror local files to Kubernetes Secrets.
   --dry-run                     Validate and print intended targets only.
 EOF
@@ -47,7 +51,9 @@ parse_common_args() {
       --secret-file) need_value "$1" "${2:-}"; SIGBOT_SECRET_FILE="$2"; shift 2 ;;
       --worker-secret-file) need_value "$1" "${2:-}"; SIGBOT_WORKER_SECRET_FILE="$2"; shift 2 ;;
       --authguard-secret-file) need_value "$1" "${2:-}"; SIGBOT_AUTHGUARD_SECRET_FILE="$2"; shift 2 ;;
-      --external-authguard) SIGBOT_EXTERNAL_AUTHGUARD=true; shift ;;
+      --authguard-authn-env-file) need_value "$1" "${2:-}"; SIGBOT_AUTHGUARD_AUTHN_ENV_FILE="$2"; shift 2 ;;
+      --authguard-authz-env-file) need_value "$1" "${2:-}"; SIGBOT_AUTHGUARD_AUTHZ_ENV_FILE="$2"; shift 2 ;;
+      --bundled-authguard) SIGBOT_BUNDLED_AUTHGUARD=true; shift ;;
       --skip-kubernetes-mirror) SIGBOT_SKIP_KUBERNETES_MIRROR=true; shift ;;
       --dry-run) SIGBOT_DRY_RUN=true; shift ;;
       -h|--help) print_common_options; exit 0 ;;
@@ -59,7 +65,7 @@ parse_common_args() {
 validate_env_file() {
   local path="$1"
   [[ -s "$path" ]] || die "secret file is missing or empty: $path; start with: cp ${SECRET_TEMPLATE} $path"
-  grep -nE '^[[:space:]]*[^#].*=<[^>]+>' "$path" && die "replace every active placeholder in $path"
+  grep -qE '^[[:space:]]*[^#].*=<[^>]+>' "$path" && die "replace every active placeholder in $path"
   local key value
   while IFS='=' read -r key value || [[ -n "$key" ]]; do
     [[ -z "$key" || "$key" == \#* ]] && continue
@@ -75,16 +81,32 @@ validate_secrets() {
     grep -q "^${key}=" "$SIGBOT_SECRET_FILE" || die "required key is missing: $key"
   done
   [[ -z "$SIGBOT_WORKER_SECRET_FILE" ]] || validate_env_file "$SIGBOT_WORKER_SECRET_FILE"
-  if [[ "$SIGBOT_EXTERNAL_AUTHGUARD" == false ]]; then
-    [[ -n "$SIGBOT_AUTHGUARD_SECRET_FILE" ]] || die "bundled Authguard requires --authguard-secret-file; use --external-authguard only with authguard-middleware.enabled=false"
+  if [[ "$SIGBOT_BUNDLED_AUTHGUARD" == true || -n "$SIGBOT_AUTHGUARD_SECRET_FILE$SIGBOT_AUTHGUARD_AUTHN_ENV_FILE$SIGBOT_AUTHGUARD_AUTHZ_ENV_FILE" ]]; then
+    [[ -n "$SIGBOT_AUTHGUARD_SECRET_FILE" && -n "$SIGBOT_AUTHGUARD_AUTHN_ENV_FILE" && -n "$SIGBOT_AUTHGUARD_AUTHZ_ENV_FILE" ]] || die "bundled Authguard requires storage passwords and separate --authguard-authn-env-file / --authguard-authz-env-file payloads"
     [[ "${SIGBOT_AUTHGUARD_NAMESPACE:-$SIGBOT_NAMESPACE}" == "$SIGBOT_NAMESPACE" ]] || die "bundled Authguard uses the platform release namespace"
   fi
   if [[ -n "$SIGBOT_AUTHGUARD_SECRET_FILE" ]]; then
     validate_env_file "$SIGBOT_AUTHGUARD_SECRET_FILE"
-    for key in AUTHGUARD__STORAGE__POSTGRES__PASSWORD AUTHGUARD__CACHE__REDIS__PASSWORD AUTHGUARD__AUTHZ__SCOPE_DELIVERY__DIRECT_CONTEXT_HMAC_KEY AUTHGUARD__AUTHZ__API__TOKEN AUTHGUARD__AUTHN__TOKEN__PRIVATE_KEY_B64; do
+    for key in AUTHGUARD__STORAGE__POSTGRES__PASSWORD AUTHGUARD__CACHE__REDIS__PASSWORD; do
       grep -q "^${key}=" "$SIGBOT_AUTHGUARD_SECRET_FILE" || die "required Authguard key is missing: $key"
     done
   fi
+  local role path key
+  for role in AUTHN AUTHZ; do
+    key="SIGBOT_AUTHGUARD_${role}_ENV_FILE"
+    path="${!key}"
+    [[ -n "$path" ]] || continue
+    validate_env_file "$path"
+    if [[ "$role" == AUTHN ]]; then
+      grep -q '^AG_AUTHN_CANONICAL_TOKEN_PRIVATE_KEY_BASE64=' "$path" || die "AuthN canonical signing key is missing"
+      ! grep -qE '^(AG_AUTHZ_|AG_AUTHN_RESIGN_)' "$path" || die "AuthN payload contains AuthZ-owned credentials"
+    else
+      for key in AG_AUTHZ_API_KEY AG_AUTHZ_SCOPE_HMAC_KEY AG_AUTHN_RESIGN_PRIVATE_KEY_BASE64; do
+        grep -q "^${key}=" "$path" || die "required AuthZ key is missing: $key"
+      done
+      ! grep -qE '^AG_AUTHN_(CANONICAL|PASSWORD|OIDC|SAML|OAUTH|LDAP|WEBAUTHN|WALLET)' "$path" || die "AuthZ payload contains AuthN-owned credentials"
+    fi
+  done
 }
 
 apply_secret() {
@@ -143,6 +165,13 @@ sync_kubernetes_secrets() {
     ensure_kubernetes_namespace "${SIGBOT_AUTHGUARD_NAMESPACE:-$SIGBOT_NAMESPACE}"
     apply_secret authguard-secrets "$SIGBOT_AUTHGUARD_SECRET_FILE" "${SIGBOT_AUTHGUARD_NAMESPACE:-$SIGBOT_NAMESPACE}"
   fi
+  local role path variable
+  for role in authn authz; do
+    if [[ "$role" == authn ]]; then path="$SIGBOT_AUTHGUARD_AUTHN_ENV_FILE"; else path="$SIGBOT_AUTHGUARD_AUTHZ_ENV_FILE"; fi
+    [[ -n "$path" ]] || continue
+    kubectl -n "${SIGBOT_AUTHGUARD_NAMESPACE:-$SIGBOT_NAMESPACE}" create secret generic "authguard-${role}-secrets" \
+      --from-file="env=$path" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  done
   log "Kubernetes Secret mirror is ready"
 }
 

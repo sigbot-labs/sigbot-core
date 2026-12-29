@@ -65,7 +65,6 @@ impl WorkerPlan {
         for (key, value) in [
             ("NAMESPACE", api.namespace.clone()),
             ("ENDPOINT", api.endpoint.clone()),
-            ("TOKEN_SECRET", api.token_secret.clone()),
             ("TIMEOUT_SECONDS", api.timeout_seconds.to_string()),
             ("ENABLED", "true".into()),
         ] {

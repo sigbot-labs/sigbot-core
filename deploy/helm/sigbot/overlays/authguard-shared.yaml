@@ -1,0 +1,14 @@
+authguard:
+  server:
+    enabled: false
+  integration:
+    enabled: true
+    applicationId: sigbot
+    issuer: ''
+    environment: ''
+    upstreams: {}
+sigbot:
+  api:
+    gateway:
+      enabled: true
+      hostnames: []

@@ -1,3 +1,4 @@
+import { AuthguardRuntime } from "./authguard";
 import { t } from "./i18n";
 import { useCallback, useEffect, useState } from "react";
 import { PreferencesStore } from "./preferences";
@@ -19,6 +20,9 @@ export class Api {
       ...init,
       headers: {
         Accept: "application/json",
+        ...(AuthguardRuntime.accessToken
+          ? { Authorization: `Bearer ${AuthguardRuntime.accessToken}` }
+          : {}),
         "X-Sigbot-Execution-Mode": PreferencesStore.mode(),
         ...(init.body ? { "Content-Type": "application/json" } : {}),
         ...init.headers,
@@ -28,7 +32,7 @@ export class Api {
       throw new ApiError(
         response.status,
         response.status === 401
-          ? t("请通过 Authguard 登录后连接工作台")
+          ? t("请登录后连接工作台")
           : response.status === 403
             ? t("当前身份没有此资源的访问权限")
             : response.status === 409
@@ -70,6 +74,10 @@ export function useRemote<T>(
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  useEffect(() => {
+    window.addEventListener("sigbot-session", refresh);
+    return () => window.removeEventListener("sigbot-session", refresh);
+  }, [refresh]);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);

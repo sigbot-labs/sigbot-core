@@ -22,11 +22,8 @@ struct Fixture {
 impl Fixture {
     const KEY: &'static [u8] = b"isolated-domain-test-authguard-signing-key";
     fn header(&self, method: &Method, path: &str, tenant: Uuid, deny: bool) -> String {
-        let resource = format!(
-            "urn:iam:default:sigbot:global:{tenant}:{}",
-            path.trim_start_matches('/')
-        );
-        let business = format!("urn:iam:default:sigbot:global:{tenant}:environment/dev/**");
+        let resource = format!("urn:iam:default:sigbot:{tenant}:{}", path.trim_start_matches('/'));
+        let business = format!("urn:iam:default:sigbot:{tenant}:environment/dev/**");
         let context = AccessContext::new(
             AccessContextInput {
                 principal_id: "domain-http-test".into(),
@@ -39,6 +36,7 @@ impl Fixture {
                 resource_urn: resource.clone(),
                 allow_resource_urns: vec![resource, business.clone()],
                 deny_resource_urns: if deny { vec![business] } else { vec![] },
+                policies: vec![],
                 policy_revision: 1,
             },
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),

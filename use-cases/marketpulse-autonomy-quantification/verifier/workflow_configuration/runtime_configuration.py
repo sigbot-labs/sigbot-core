@@ -385,7 +385,6 @@ class RuntimeConfiguration:
     def services(self):
         # Consumers are started before producers so no first event is lost.
         return [
-            ("api", "api", {"messager_config": self.messager("api")}),
             ("logger", "logger", self.logger()),
             ("notifier", "notifier", self.notifier()),
             ("exporter", "exporter", self.exporter()),

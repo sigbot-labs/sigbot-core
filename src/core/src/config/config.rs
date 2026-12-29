@@ -63,6 +63,14 @@ pub struct ServerProperties {
     pub host: String,
     pub port: u16,
     pub context_path: Option<String>,
+    pub tls: Option<ServerTlsProperties>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct ServerTlsProperties {
+    pub certificate_file: String,
+    pub private_key_file: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -127,6 +135,7 @@ impl Default for ServerProperties {
             host: String::from("127.0.0.1"),
             port: 9000,
             context_path: None,
+            tls: None,
         }
     }
 }

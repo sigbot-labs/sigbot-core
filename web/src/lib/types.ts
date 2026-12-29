@@ -7,6 +7,7 @@ export const pageNames = [
   "workers",
   "access-management",
   "account-security",
+  "profile",
 ] as const;
 export type PageName = (typeof pageNames)[number];
 export type DeploymentEnvironment = string;

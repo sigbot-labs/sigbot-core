@@ -1,0 +1,27 @@
+authguard:
+  server:
+    enabled: true
+    envoy_gateway:
+      enabled: false
+      ext_authz:
+        gateway:
+          name: authguard
+          create: false
+        authnRoute:
+          hostnames: []
+    authguard:
+      backend-apps: {}
+      web:
+        route:
+          dashboard:
+            enabled: false
+  integration:
+    enabled: true
+    applicationId: sigbot
+    issuer: ''
+    environment: ''
+sigbot:
+  api:
+    gateway:
+      enabled: true
+      hostnames: []

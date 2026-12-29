@@ -276,7 +276,6 @@ pub struct InternalApiProperties {
     pub enabled: bool,
     pub namespace: String,
     pub endpoint: String,
-    pub token_secret: String,
     pub timeout_seconds: u64,
 }
 
@@ -286,7 +285,6 @@ impl Default for InternalApiProperties {
             enabled: true,
             namespace: "sigbot-system".into(),
             endpoint: "http://127.0.0.1:9000".into(),
-            token_secret: "runtime_api_token".into(),
             timeout_seconds: 10,
         }
     }
@@ -320,15 +318,6 @@ impl InternalApiProperties {
         anyhow::ensure!(
             (1..=120).contains(&self.timeout_seconds),
             "invalid internal API timeout"
-        );
-        anyhow::ensure!(
-            !self.token_secret.is_empty()
-                && self.token_secret.len() <= 128
-                && self
-                    .token_secret
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'),
-            "internal API credentials must reference a Secret key"
         );
         Ok(())
     }

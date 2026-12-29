@@ -78,13 +78,7 @@ impl Fixture {
             created.iter().all(Result::is_ok),
             "isolated Kafka topic creation failed"
         );
-        let consumer: StreamConsumer = ClientConfig::new()
-            .set("bootstrap.servers", &brokers)
-            .set("group.id", &scope.env)
-            .set("auto.offset.reset", "earliest")
-            .set("enable.auto.commit", "false")
-            .create()?;
-        consumer.subscribe(&[&topic])?;
+        let consumer = Self::subscribe(&brokers, &scope.env, &topic)?;
         let config = json!({"scope":scope,"workflow_id":workflow_id,"node_id":9,"input_node_ids":[5],"connection_id":connection,
             "sink":{"provider":"kafka","brokers":brokers,"topic":topic,"properties":{}}});
         let properties = HashMap::from([("runtime_config".into(), config.to_string())]);
@@ -96,6 +90,16 @@ impl Fixture {
             properties,
             consumer,
         })
+    }
+    fn subscribe(brokers: &str, group: &str, topic: &str) -> Result<StreamConsumer> {
+        let consumer: StreamConsumer = ClientConfig::new()
+            .set("bootstrap.servers", brokers)
+            .set("group.id", group)
+            .set("auto.offset.reset", "earliest")
+            .set("enable.auto.commit", "false")
+            .create()?;
+        consumer.subscribe(&[topic])?;
+        Ok(consumer)
     }
     fn wire(&self, seq: i64) -> Result<MessageEnvelope<Value>> {
         let now = Utc::now();
@@ -129,6 +133,39 @@ impl Fixture {
         assert_eq!(body["rows"], json!([["BTCUSDT", seq]]));
         Ok(())
     }
+}
+
+#[tokio::test]
+#[ignore = "requires the actual Kafka topic produced by the Marketpulse workflow"]
+async fn runtime_exports_are_visible_in_kafka() -> Result<()> {
+    let brokers = std::env::var("MARKETPULSE_KAFKA_BROKERS")?;
+    let prefix = std::env::var("MARKETPULSE_KAFKA_EXPORT_KEY_PREFIX")?;
+    let group = format!("marketpulse-export-observer-{}", Uuid::now_v7());
+    let consumer = Fixture::subscribe(&brokers, &group, "marketpulse-runtime")?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let mut records = Vec::new();
+    for _ in 0..100 {
+        let next = if records.is_empty() {
+            deadline
+        } else {
+            deadline.min(tokio::time::Instant::now() + Duration::from_secs(2))
+        };
+        let Ok(message) = tokio::time::timeout_at(next, consumer.recv()).await else {
+            break;
+        };
+        let message = message?;
+        let Some(key) = message.key().filter(|key| key.starts_with(prefix.as_bytes())) else {
+            continue;
+        };
+        let record: Value = serde_json::from_slice(message.payload().unwrap_or_default())?;
+        assert_eq!(record["key"], std::str::from_utf8(key)?);
+        assert_eq!(record["range"], "Trades!A2:B2");
+        assert!(record["rows"].as_array().is_some_and(|rows| !rows.is_empty()));
+        records.push(record);
+    }
+    assert!(!records.is_empty(), "real Kafka has no export from this run");
+    println!("MARKETPULSE_KAFKA_RECORDS={}", serde_json::to_string(&records)?);
+    Ok(())
 }
 
 #[tokio::test]

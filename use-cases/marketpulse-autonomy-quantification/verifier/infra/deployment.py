@@ -6,7 +6,6 @@ import os
 import yaml
 from util.docker import E2EDockerDeployer
 from util.images import E2EImagesDefinitions
-from verifier.workflow_configuration.runtime_fixture import RuntimeApiFixture
 from verifier.infra.image import SigbotImage
 from verifier.workflow_configuration.runtime import RuntimeConfiguration
 
@@ -29,9 +28,11 @@ class ApplicationDeployment:
             architecture = docker.command(
                 docker.engine.arguments() + ["info", "--format", "{{.Architecture}}"]
             ).strip()
+        arm_engine = architecture in {"arm64", "aarch64"}
+        emqx_platform = os.environ.get("EMQX_PLATFORM", E2EImagesDefinitions.platform)
         # Erlang/OTP #10355: user-space amd64 emulation needs single-map JIT.
         os.environ["E2E_EMQX_ERL_AFLAGS"] = (
-            "+JMsingle true" if architecture in {"arm64", "aarch64"} else ""
+            "+JMsingle true" if arm_engine and emqx_platform == "linux/amd64" else ""
         )
         # Bitnami's etcd bootstrap identifies its temporary server by argv[0].
         # Rosetta prefixes that process, so run the identical official ARM image
@@ -41,7 +42,7 @@ class ApplicationDeployment:
         ]
         os.environ.setdefault(
             "ETCD_PLATFORM",
-            "linux/arm64" if architecture in {"arm64", "aarch64"} else "linux/amd64",
+            "linux/arm64" if arm_engine else "linux/amd64",
         )
         if os.environ["ETCD_IMAGE"] == default_etcd:
             os.environ["ETCD_IMAGE"] = E2EImagesDefinitions.catalog(
@@ -82,12 +83,14 @@ class ApplicationDeployment:
             )
         os.environ["MARKETPULSE_PLATFORM_ENV"] = str(path)
         runtime = RuntimeConfiguration(context)
-        api = RuntimeApiFixture(runtime)
         baseline = yaml.safe_load(
             (root / "deploy/sigbot/config/sigbot.yaml").read_text()
         )
         baseline["storage"]["provider"] = "Postgres"
         baseline["server"].update(host="0.0.0.0", port=9000)
+        baseline["services"]["platform"]["api"]["internal"][
+            "endpoint"
+        ] = context.endpoint("gateway")
         baseline["logging"].update(mode="JSON", level="INFO")
         baseline["services"]["platform"]["controller"].setdefault("workers", {})[
             "enabled"
@@ -99,6 +102,7 @@ class ApplicationDeployment:
             "namespace_prefix"
         ] = context.config["deployment"]["tenant_namespace_prefix"]
         baseline["authguard"].update(
+            enabled=True,
             service_env=context.config["scope"]["env"],
             service_tenant_id=context.config["scope"]["tenant_id"],
         )
@@ -113,7 +117,10 @@ class ApplicationDeployment:
         baseline["services"]["component"]["messager"]["provider"] = "MQTT"
         (root / ".runtime/platform.yaml").write_text(yaml.safe_dump(baseline))
         variables = {
-            api.signing_variable: api.signing_key,
+            AuthguardDeployment.signing_key: os.environ[
+                AuthguardDeployment.signing_key
+            ],
+            AuthguardDeployment.public_key: os.environ[AuthguardDeployment.public_key],
             "OTEL_TRACES_SAMPLER": "always_on",
             "OTEL_TRACES_SAMPLER_ARG": "1.0",
         }
@@ -121,7 +128,10 @@ class ApplicationDeployment:
         name = context.config["deployment"]["secret"]["name"]
         for key, value in variables.items():
             os.environ[key] = value
-            if context.deployer != "kubernetes" or key != api.signing_variable:
+            if context.deployer != "kubernetes" or key not in {
+                AuthguardDeployment.signing_key,
+                AuthguardDeployment.public_key,
+            }:
                 context.config["deployment"]["secret"]["keys"][key] = key
         with path.open("a") as stream:
             stream.write(
@@ -145,7 +155,12 @@ class ApplicationDeployment:
                         "valueFrom": {"secretKeyRef": {"name": name, "key": key}},
                     }
                     for key in variables
-                    if context.deployer != "kubernetes" or key != api.signing_variable
+                    if context.deployer != "kubernetes"
+                    or key
+                    not in {
+                        AuthguardDeployment.signing_key,
+                        AuthguardDeployment.public_key,
+                    }
                 ],
             },
         }
@@ -184,7 +199,7 @@ class ApplicationDeployment:
 
         deployer = context.controller()
         deployer.ensure_namespace(deployer.namespace, deployer.owner)
-        AuthguardDeployment.prepare_gateway_secret(context)
+        AuthguardDeployment.prepare_secrets(context)
         from verifier.market_data.deployment import MarketDeployment
 
         MarketDeployment.prepare_secrets(context)
@@ -202,6 +217,15 @@ class ApplicationDeployment:
             "GRAFANA_ADMIN_PASSWORD",
         )
         values = {name: os.environ[name] for name in names}
+        values.update(
+            {
+                name: os.environ[name]
+                for name in (
+                    AuthguardDeployment.signing_key,
+                    AuthguardDeployment.public_key,
+                )
+            }
+        )
         if os.environ.get("E2E_EMQX_ERL_AFLAGS"):
             values["ERL_AFLAGS"] = os.environ["E2E_EMQX_ERL_AFLAGS"]
         with tempfile.TemporaryDirectory(
@@ -233,8 +257,6 @@ class ApplicationDeployment:
                     context.config["deployment"]["secret"]["name"],
                     "--secret-file",
                     str(payload),
-                    "--authguard-secret-file",
-                    str(AuthguardDeployment.secret_file(context)),
                 ]
             )
 

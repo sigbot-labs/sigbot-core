@@ -14,7 +14,7 @@ struct Fixture {
 }
 impl Fixture {
     fn identity(&self) -> RequestIdentity {
-        let base = format!("urn:iam:default:sigbot:global:{}:", self.tenant);
+        let base = format!("urn:iam:default:sigbot:{}:", self.tenant);
         RequestIdentity::new(RequestAccess {
             principal_id: "domain-test".into(),
             action: "sigbot:write".into(),

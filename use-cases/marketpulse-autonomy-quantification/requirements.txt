@@ -13,9 +13,9 @@ playwright==1.62.0
 PyYAML==6.0.1
 boto3==1.34.46
 PyJWT[crypto]==2.15.1
-xds-protos==1.76.0
+pyotp==2.9.0
 grpcio==1.76.0
 packaging==24.0
 psutil==6.1.1
 filelock==3.16.1
-authguard-sdk @ git+https://github.com/wl4g/authguard.git@8cbce778d9a09c584bc3ff842340758f000eaddf#subdirectory=src/sdk/python
+authguard-sdk @ git+https://github.com/wl4g/authguard.git@5d10a4a97fd90ace4bd940ca8cca246f331a0f25#subdirectory=src/sdk/python
