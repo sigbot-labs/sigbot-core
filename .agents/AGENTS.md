@@ -1,6 +1,8 @@
-# General Coding Guidelines
+# Key Development Specifications
 
-[Chinese translation](AGENT_CN.md)
+**IMPORTANT & MANDATORY:** For every feature addition or improvement, you **MUST** first understand the overall code structure and file/code naming style, then implement the requirement correctly with the **smallest necessary scope of change** and full alignment with existing conventions. You **MUST split and decouple responsibilities** where appropriate, **merge and consolidate code** where appropriate, and maintain **high cohesion and low coupling**. You **MUST NOT** add unnecessary defensive or compatibility code. Every code change **MUST**, without exception, serve one overriding goal: satisfy the **human engineering aesthetics** expected by senior architects—**simplicity, cleanliness, consistency, and alignment**—so they find the code comfortable to review.
+
+[Chinese translation](AGENTS_ZH.md)
 
 - 1. You MUST strictly follow the file and directory structures specified in every section below.
 - 2. Prefer libraries: use official or established community libraries for domain capabilities. Reuse their data structures and protocol or core workflow logic directly. Implement custom logic only when a suitable library is unavailable. Extend existing types through inheritance or composition instead of duplicating attributes with the same meaning.
